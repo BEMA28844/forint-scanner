@@ -1,5 +1,8 @@
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const H = require('../js/hu-de.js');
+const P = require('../js/parse.js');
 let n = 0, fail = 0;
 function t(name, fn) { n++; try { fn(); } catch (e) { fail++; console.log('FAIL', name, '\n ', e.message); } }
 
@@ -51,6 +54,69 @@ t('ocr without accents still matches', () => {
   const t1 = H.translateLine('ZSIRSZEGENY TEJ 1L');
   assert.ok(t1.de.toLowerCase().includes('milch'), t1.de);
   assert.strictEqual(t1.complete, true);
+});
+
+t('shelf offers and units', () => {
+  const akcio = H.shelfLines('akció -20%');
+  assert.strictEqual(akcio.length, 1);
+  assert.strictEqual(akcio[0].de, 'Aktion -20%');
+  assert.ok(akcio[0].hu.includes('-20%'));
+  const kedv = H.shelfLines('kedvezmény');
+  assert.strictEqual(kedv[0].de, 'Rabatt');
+  const db = H.shelfLines('2 db');
+  assert.strictEqual(db[0].de, '2 Stk');
+  assert.strictEqual(db[0].hu, '2 db');
+  assert.strictEqual(H.shelfLines('2db')[0].de, '2 Stk');
+  const kg = H.shelfLines('paprika kg');
+  assert.ok(/paprika/i.test(kg[0].de), kg[0].de);
+  assert.ok(/\bkg\b/i.test(kg[0].hu));
+});
+
+t('prices are stripped and never altered', () => {
+  const label = 'CSIRKE MELL FILÉ\n1 299 Ft\nakció -20%\nÁr: 1 299 Ft\nEgységár: 4 495 Ft/kg\n2 db';
+  assert.strictEqual(P.bestPrice(label).value, 1299);
+  assert.strictEqual(P.bestPrice('1 299 Ft').value, 1299);
+  assert.strictEqual(P.bestPrice('499 Ft/kg\n1 299 Ft').value, 1299);
+  const rows = H.shelfLines(label);
+  const blob = rows.map(r => r.de + '\n' + r.hu).join('\n');
+  assert.ok(!/1\s?299|4\s?495|4495/.test(blob), blob);
+  assert.ok(rows.some(r => /hähnchenbrustfilet/i.test(r.de)), blob);
+  assert.ok(rows.some(r => r.de === 'Aktion -20%'), blob);
+  rows.forEach(r => {
+    assert.ok(H.digitsPreserved(r.hu, r.de), r.de + ' vs ' + r.hu);
+    H.wordsForOnline(r.unknown).forEach(w => assert.ok(!/\d/.test(w), w));
+  });
+  assert.deepStrictEqual(H.shelfLines('1 299 Ft\n499 Ft/kg\n1299\n-100 Ft'), []);
+});
+
+t('product quantities survive, price amounts do not', () => {
+  assert.strictEqual(H.stripPricesForShelf('TEJ 2,8% 1L'), 'TEJ 2,8% 1L');
+  assert.strictEqual(H.stripPricesForShelf('1 299 Ft'), '');
+  assert.strictEqual(H.stripPricesForShelf('499 Ft/kg'), '');
+  assert.strictEqual(H.stripPricesForShelf('HUF 12 990'), '');
+  assert.strictEqual(H.stripPricesForShelf('akció -20%'), 'akció -20%');
+  assert.strictEqual(H.stripPricesForShelf('KEDVEZMÉNY -100'), 'KEDVEZMÉNY');
+  assert.strictEqual(H.stripPricesForShelf('Egységár: 4 495 Ft/kg'), 'Egységár');
+  const milk = H.shelfLines('TEJ 2,8% 1L\n349 Ft');
+  assert.strictEqual(milk.length, 1);
+  assert.strictEqual(milk[0].de, 'Milch 2,8% 1l');
+  assert.ok(milk[0].de.includes('2,8%') && milk[0].de.includes('1l'));
+  assert.ok(!/349/.test(milk[0].de + milk[0].hu));
+});
+
+t('online word map cannot inject numbers', () => {
+  const de = H.applyWordMap('Habcsók epres', { habcsok: 'Schaumkeks', epres: '3 Stück' });
+  assert.ok(de.includes('Schaumkeks'), de);
+  assert.ok(de.includes('epres'), de);
+  assert.ok(!/\d/.test(de), de);
+  assert.deepStrictEqual(H.wordsForOnline(['1299', 'Ft', '2,8%', 'ab', 'Habcsók']), ['Habcsók']);
+});
+
+t('price OCR path is unchanged in the app', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
+  assert.ok(app.includes("tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%'"));
+  assert.ok(sw.includes("const VERSION = 'forint-v1.5.0'"));
 });
 
 console.log(`${n - fail}/${n} Tests bestanden`);
