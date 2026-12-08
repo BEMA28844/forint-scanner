@@ -3,11 +3,11 @@
 Statische Web-App ohne Backend. Alle Daten bleiben lokal (IndexedDB/localStorage).
 
 - `index.html`, `css/`, `js/app.js` (Logik), `js/parse.js` (Preis-/Bon-Parser), `js/hu-de.js` (Ungarisch→Deutsch, offline), `js/fuel.js` (Tankstellen/Preise), `js/db.js`
-- Kamera: Forint-Preis und Euro bleiben die große Anzeige. Mit **Übersetzen** werden ungarische Wörter im Rahmen zusätzlich auf Deutsch gezeigt (Wörterbuch, unbekannte Wörter optional über MyMemory – kostenlos, ohne Schlüssel). Preise gehen nicht durch den Übersetzer.
+- Kamera: Forint-Preis und Euro bleiben die große Anzeige. Mit **Übersetzen** wird der Text im weißen Rahmen als ganzer Satz auf Deutsch gezeigt (MyMemory, `hu|de`, zwischengespeichert, nur bei stabilem Text). Das Wörterbuch gilt offline oder wenn der Dienst nicht antwortet; dann steht „Nur Wörterbuch (offline)“ im Feld. Preise gehen nicht durch den Übersetzer.
 - `vendor/leaflet/` Karte im Tanken-Tab (lokal, OSM-Kacheln)
 - `sw.js` Service Worker (offline, cache-first). **Bei jeder Änderung `VERSION` in sw.js erhöhen**, sonst sieht das iPhone die alte Version.
 - `vendor/tesseract/` Tesseract.js 5.1.1 + Sprachdaten eng/hun (lokal, ~13 MB, werden beim ersten Start gecacht)
-- Tests: `node test/parse.test.js`, `node test/hu-de.test.js`, `node test/fuel.test.js`
+- Tests: `node test/parse.test.js`, `node test/hu-de.test.js`, `node test/crop.test.js`, `node test/fuel.test.js`
 
 Datenquellen (kostenlos, ohne Schlüssel): Frankfurter API (EZB-Referenzkurs), Fallback open.er-api.com,
 OpenStreetMap Overpass (Tankstellen, Märkte), Nominatim (Adresse und Ortssuche).

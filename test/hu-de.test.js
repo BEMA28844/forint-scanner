@@ -116,7 +116,97 @@ t('price OCR path is unchanged in the app', () => {
   const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
   const sw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
   assert.ok(app.includes("tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%'"));
-  assert.ok(sw.includes("const VERSION = 'forint-v1.5.0'"));
+  assert.ok(sw.includes("const VERSION = 'forint-v1.5.1'"));
+  assert.ok(sw.includes("'js/crop.js'"));
+  assert.ok(app.includes('ForintCrop.mapCoverCrop'));
+  assert.ok(app.includes("('#scanFrame')"));
+  assert.ok(!app.includes('el.height * 0.30'));
+  assert.ok(app.includes('readShelf(c)'));
+});
+
+t('shelf text keeps several lines, drops amounts, stays near 300 characters', () => {
+  const sentence = 'Kedves Kövessi Péterné köszönjük szépen a gyors választ heute morgen';
+  const block = Array.from({ length: 10 }, (_, i) => sentence + ' ' + i).join('\n');
+  const lines = H.shelfTextLines(block);
+  assert.ok(lines.length >= 2 && lines.length <= 6, String(lines.length));
+  assert.ok(lines.join('\n').length <= 300, String(lines.join('\n').length));
+  const priced = H.shelfTextLines('Lakásbiztosítás Hegymagas\nKedves Kövessi Péterné! 12 990 Ft\nKöszönjük szépen a gyors választ.');
+  assert.ok(priced.length >= 2, priced.join(' | '));
+  assert.ok(!/12\s?990|\bFt\b/i.test(priced.join(' ')), priced.join(' | '));
+});
+
+t('sentences go to MyMemory, the dictionary is only the fallback', () => {
+  const lines = H.shelfTextLines('Kedves Kövessi Péterné! Köszönjük szépen a gyors választ.');
+  assert.ok(lines.length >= 1);
+  assert.ok(H.lineNeedsMachine(lines[0]));
+  const pending = H.composeShelf(lines, {}, { mode: 'pending' });
+  assert.ok(pending.pending.length >= 1);
+  assert.strictEqual(pending.note, '');
+  assert.ok(pending.show.some(s => s.via === 'pending' && !s.de));
+  const offline = H.composeShelf(lines, {}, { mode: 'offline' });
+  assert.strictEqual(offline.pending.length, 0);
+  assert.strictEqual(offline.note, 'Nur Wörterbuch (offline)');
+  assert.ok(offline.show.every(s => s.via === 'dictionary' && s.de));
+  const de = 'Sehr geehrte Frau Kövessi! Vielen Dank für die schnelle Antwort.';
+  const cache = {};
+  cache[H.fold(pending.pending.join('\n'))] = de;
+  const hit = H.composeShelf(lines, cache, { mode: 'pending' });
+  assert.strictEqual(hit.pending.length, 0);
+  assert.strictEqual(hit.note, '');
+  assert.ok(hit.show.some(s => s.via === 'online' && s.de === de));
+  const milk = H.composeShelf(['TEJ 2,8% 1L'], {}, { mode: 'offline' });
+  assert.strictEqual(milk.note, '');
+  assert.strictEqual(milk.show[0].de, 'Milch 2,8% 1l');
+  assert.strictEqual(milk.pending.length, 0);
+  assert.strictEqual(H.lineNeedsMachine('TEJ 2,8% 1L'), false);
+});
+
+t('MyMemory answers are checked and can be one block', () => {
+  assert.strictEqual(H.acceptMachineTranslation('Kedves', 'MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY.'), null);
+  assert.strictEqual(H.acceptMachineTranslation('Kedves', 'Sehr geehrte 1200'), null);
+  assert.strictEqual(H.acceptMachineTranslation('Kedves', 'Preis 10 Ft'), null);
+  assert.ok(H.acceptMachineTranslation('Kedves Kövessi!', 'Sehr geehrte Kövessi!'));
+  assert.deepStrictEqual(H.splitMachineTranslation(['alma', 'tej'], 'Apfel\nMilch'), ['Apfel', 'Milch']);
+  assert.strictEqual(H.splitMachineTranslation(['alma', 'tej'], 'Apfel und Milch'), null);
+  const block = H.bundleMachineTranslation(
+    ['Kedves Kövessi Péterné!', 'Köszönjük szépen.'],
+    'Sehr geehrte Frau Kövessi! Vielen Dank.'
+  );
+  assert.strictEqual(block.mode, 'block');
+  assert.ok(block.de.includes('Sehr geehrte'));
+  const lines = H.bundleMachineTranslation(['alma', 'tej'], 'Apfel\nMilch');
+  assert.strictEqual(lines.mode, 'lines');
+  assert.deepStrictEqual(lines.parts, ['Apfel', 'Milch']);
+});
+
+t('small OCR changes count as the same shelf text', () => {
+  const a = 'kedves kovessi peterné koszonjuk szepen a gyors valaszt';
+  const b = 'kedves kovessi peterne koszonjuk szepen a gyors valaszt';
+  assert.strictEqual(H.nearKey(a, b), true);
+  assert.strictEqual(H.nearKey(a, 'tej 2 8 1l'), false);
+  assert.strictEqual(H.nearKey(a, a), true);
+});
+
+t('translation is sent only after the text is stable', () => {
+  const g = H.createTranslateGate({ stableReads: 2, debounceMs: 800, minIntervalMs: 5000 });
+  assert.strictEqual(g.observe('a', 0).state, 'unstable');
+  assert.strictEqual(g.observe('a', 0).state, 'debounce');
+  assert.strictEqual(g.observe('a', 800).state, 'send');
+  g.markSent('a', 800);
+  assert.strictEqual(g.observe('a', 900).state, 'same');
+  assert.strictEqual(g.observe('b', 900).state, 'unstable');
+  assert.strictEqual(g.observe('b', 900).state, 'debounce');
+  const throttled = g.observe('b', 1700);
+  assert.strictEqual(throttled.state, 'throttle');
+  assert.ok(throttled.waitMs > 0);
+  assert.strictEqual(g.observe('b', 800 + 5000).state, 'send');
+  const flicker = H.createTranslateGate({ stableReads: 2, debounceMs: 100, minIntervalMs: 0 });
+  flicker.observe('a', 0);
+  flicker.observe('b', 50);
+  assert.strictEqual(flicker.observe('b', 50).state, 'debounce');
+  flicker.markSent('b', 200);
+  flicker.forget();
+  assert.strictEqual(flicker.observe('b', 300).state, 'unstable');
 });
 
 console.log(`${n - fail}/${n} Tests bestanden`);

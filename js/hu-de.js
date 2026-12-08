@@ -200,7 +200,7 @@
   }
 
   function digitRuns(s) {
-    return String(s || '').match(/\d+(?:[,.]\d+)?/g) || [];
+    return (String(s || '').match(/\d+(?:[,.]\d+)?/g) || []).map(d => d.replace(',', '.'));
   }
 
   // Jede Zifferngruppe im Ergebnis muss schon im Ausgangstext stehen.
@@ -244,30 +244,202 @@
     return String(s || '').replace(/(\d)\s*(db|dkg|kg|ml|mg)\b/gi, '$1 $2');
   }
 
-  // Höchstens ein paar Schildzeilen: deutsch, ungarisches Original, ohne Preisbeträge.
-  function shelfLines(text) {
+  const SHELF_MAX_LINES = 6;
+  const SHELF_MAX_CHARS = 300;
+
+  // Zeilen für die Kamera: Beträge weg, höchstens 6 Zeilen bzw. etwa 300 Zeichen.
+  function shelfTextLines(text) {
     const seen = new Set();
     const rows = [];
+    let chars = 0;
+    let stop = false;
+    const cap = (s) => {
+      const t = String(s || '').trim();
+      if (t.length <= SHELF_MAX_CHARS) return t;
+      const cut = t.slice(0, SHELF_MAX_CHARS).replace(/\s+\S*$/, '').trim();
+      return cut || t.slice(0, SHELF_MAX_CHARS);
+    };
     String(text || '').replace(/\r/g, '').split(/\n/).forEach(line => {
-      const stripped = loosenUnits(stripPricesForShelf(line));
+      if (stop || rows.length >= SHELF_MAX_LINES) return;
+      let stripped = loosenUnits(stripPricesForShelf(line));
       if (!stripped) return;
       const key = fold(stripped);
       if (!key || seen.has(key)) return;
-      seen.add(key);
       const tr = translateLine(stripped);
       if (!tr.de || !digitsPreserved(stripped, tr.de)) return;
       const meaningful = /[a-z]{3}/i.test(key) || fold(tr.de) !== key;
       if (!meaningful) return;
-      rows.push({
+      if (!rows.length) stripped = cap(stripped);
+      const extra = stripped.length + (rows.length ? 1 : 0);
+      if (rows.length && chars + extra > SHELF_MAX_CHARS) { stop = true; return; }
+      seen.add(key);
+      rows.push(stripped);
+      chars += extra;
+    });
+    return rows;
+  }
+
+  // Wörterbuch-Ansicht der Schildzeilen (Kassenbon-Tests und Offline-Fallback).
+  function shelfLines(text) {
+    return shelfTextLines(text).map(stripped => {
+      const tr = translateLine(stripped);
+      return {
         hu: stripped,
         de: tr.de,
         complete: !!tr.complete,
         unknown: tr.unknown || [],
         coverage: tr.coverage == null ? 0 : tr.coverage,
-      });
+      };
     });
-    // Reihenfolge wie auf dem Schild. Zwei Zeilen, damit das Feld den Preis nicht verdeckt.
-    return rows.slice(0, 2);
+  }
+
+  // Kurze, vollständig bekannte Produktzeilen brauchen kein MyMemory.
+  // Sätze (Satzzeichen, viele Wörter oder Lücken im Wörterbuch) schon.
+  function lineNeedsMachine(hu, off) {
+    const tr = off || translateLine(hu);
+    const s = String(hu || '');
+    const words = s.split(/\s+/).filter(w => /[a-z]/i.test(w));
+    if (!tr.complete) return true;
+    if (/[.!?…]/.test(s)) return true;
+    if (words.length > 6) return true;
+    return false;
+  }
+
+  // MyMemory-Antwort annehmen: keine Warnung, keine neuen Beträge, keine Währung.
+  function acceptMachineTranslation(src, out) {
+    if (out == null) return null;
+    const de = String(out).replace(/\s+/g, ' ').trim();
+    if (!de) return null;
+    if (/mymemory|query length|invalid language|\bwarning\b/i.test(de)) return null;
+    if (!digitsPreserved(src, de)) return null;
+    if (/€/.test(de) && !/€/.test(String(src))) return null;
+    if (/\b(ft|huf|forint)\b/i.test(de)) return null;
+    return de;
+  }
+
+  function splitMachineTranslation(sources, combined) {
+    const parts = String(combined || '').replace(/\r/g, '').split(/\n/);
+    if (parts.length !== sources.length) return null;
+    const out = [];
+    for (let i = 0; i < sources.length; i++) {
+      const de = acceptMachineTranslation(sources[i], parts[i]);
+      if (!de) return null;
+      out.push(de);
+    }
+    return out;
+  }
+
+  // Eine Anfrage für alle Sätze. Passen die Zeilen, zeilenweise; sonst ein Absatz.
+  function bundleMachineTranslation(sources, text) {
+    const list = sources || [];
+    if (!list.length) return null;
+    const parts = splitMachineTranslation(list, text);
+    if (parts) return { mode: 'lines', parts };
+    const flat = String(text || '').replace(/\s*\n\s*/g, ' ').trim();
+    const de = acceptMachineTranslation(list.join('\n'), flat);
+    if (!de) return null;
+    return { mode: 'block', de };
+  }
+
+  // Anzeigeplan: Cache/MyMemory, sonst Wörterbuch. pending = Sätze für eine Anfrage.
+  function composeShelf(lines, cache, opts) {
+    const mode = (opts && opts.mode) || 'pending';
+    const src = cache || {};
+    const slots = (lines || []).map(hu => {
+      const off = translateLine(hu);
+      const needs = lineNeedsMachine(hu, off);
+      const own = acceptMachineTranslation(hu, src[fold(hu)]);
+      return { hu, off, needs, own };
+    });
+    const machine = slots.filter(s => s.needs && !s.own).map(s => s.hu);
+    const blockKey = machine.length ? fold(machine.join('\n')) : '';
+    const block = blockKey ? acceptMachineTranslation(machine.join('\n'), src[blockKey]) : null;
+    const show = [];
+    const pending = [];
+    let usedDictionaryFallback = false;
+    let placed = false;
+    slots.forEach(s => {
+      if (!s.needs || s.own) {
+        show.push({ hu: s.hu, de: s.own || s.off.de, via: s.own ? 'online' : 'dictionary' });
+        return;
+      }
+      if (placed) return;
+      placed = true;
+      if (block) {
+        show.push({ huLines: machine.slice(), de: block, via: 'online' });
+        return;
+      }
+      if (mode === 'offline' || mode === 'failed') {
+        usedDictionaryFallback = true;
+        machine.forEach(hu => show.push({ hu, de: translateLine(hu).de, via: 'dictionary' }));
+        return;
+      }
+      pending.push(...machine);
+      show.push({ huLines: machine.slice(), de: '', via: 'pending' });
+    });
+    return {
+      show,
+      pending,
+      blockKey,
+      note: usedDictionaryFallback ? 'Nur Wörterbuch (offline)' : '',
+    };
+  }
+
+  // Kleine OCR-Schwankungen (ein Buchstabe) zählen als derselbe Text, ein anderes Schild nicht.
+  function nearKey(a, b) {
+    if (a === b) return true;
+    const tok = (s) => String(s || '').split(' ').filter(w => w.length > 2);
+    const as = tok(a);
+    const bs = tok(b);
+    if (!as.length || !bs.length) return false;
+    if (Math.abs(as.length - bs.length) > 2) return false;
+    const set = new Set(bs);
+    const hit = as.filter(w => set.has(w)).length;
+    return hit / Math.max(as.length, bs.length) >= 0.8;
+  }
+
+  // Erst übersetzen, wenn derselbe Text stabil ist; dann entprellen und drosseln.
+  function createTranslateGate(opts) {
+    const stableReads = (opts && opts.stableReads) || 2;
+    const debounceMs = (opts && opts.debounceMs) != null ? opts.debounceMs : 800;
+    const minIntervalMs = (opts && opts.minIntervalMs) != null ? opts.minIntervalMs : 8000;
+    let candidate = '';
+    let hits = 0;
+    let stableSince = null;
+    let lastSent = '';
+    let lastSentAt = null;
+    return {
+      observe(key, now) {
+        const t = now || 0;
+        if (!key) return { state: 'empty' };
+        if (key === lastSent) return { state: 'same' };
+        if (key !== candidate) {
+          candidate = key;
+          hits = 1;
+          stableSince = null;
+          return { state: 'unstable' };
+        }
+        hits += 1;
+        if (hits < stableReads) return { state: 'unstable' };
+        if (stableSince == null) stableSince = t;
+        if (t - stableSince < debounceMs) return { state: 'debounce', waitMs: debounceMs - (t - stableSince) };
+        if (lastSentAt != null && t - lastSentAt < minIntervalMs) return { state: 'throttle', waitMs: minIntervalMs - (t - lastSentAt) };
+        return { state: 'send' };
+      },
+      markSent(key, now) {
+        lastSent = key;
+        lastSentAt = now;
+        candidate = key;
+        hits = stableReads;
+        stableSince = now;
+      },
+      forget() {
+        lastSent = '';
+        candidate = '';
+        hits = 0;
+        stableSince = null;
+      },
+    };
   }
 
   // Nur echte Wörter, nie Ziffern – für die optionale Online-Nachfrage.
@@ -301,6 +473,8 @@
 
   return {
     fold, translateLine, headerLabels, dictionarySize: DICT.size,
-    stripPricesForShelf, shelfLines, digitsPreserved, wordsForOnline, applyWordMap,
+    stripPricesForShelf, shelfLines, shelfTextLines, digitsPreserved, wordsForOnline, applyWordMap,
+    lineNeedsMachine, acceptMachineTranslation, splitMachineTranslation, bundleMachineTranslation,
+    composeShelf, createTranslateGate, nearKey,
   };
 });
