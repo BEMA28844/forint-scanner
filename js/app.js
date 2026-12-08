@@ -224,6 +224,7 @@
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
       video.srcObject = stream; await video.play();
       $('#camStart').classList.add('hidden');
+      renderTrPanel();
       LS.set('camOk', true);
       detectMarket();
       $('#ocrStatus').textContent = 'OCR lädt…';
@@ -276,7 +277,13 @@
             const stable = Object.entries(counts).find(([v, n]) => n >= 2 || (p && p.explicit && Number(v) === p.value));
             if (stable) { shown = Number(stable[0]); shownAt = Date.now(); }
             frameNo++;
-            if (LS.get('ocrText', false) && frameNo % 3 === 0) matchArticle(c);
+            // Text-OCR getrennt und gedrosselt: der Preis-Worker (nur Ziffern) bleibt unverändert.
+            const dueMatch = LS.get('ocrText', false) && frameNo % 3 === 0;
+            const dueTr = liveTranslateOn() && frameNo >= 2 && Date.now() >= trNextAt;
+            if (dueMatch || dueTr) {
+              if (liveTranslateOn()) trNextAt = Date.now() + TR_GAP;
+              await readShelf(c);
+            }
           }
         } catch (e) { console.warn('OCR', e); }
         renderOverlay();
@@ -288,17 +295,148 @@
   }
 
   let matched = null, matchedAt = 0;
-  async function matchArticle(c) {
+  let shelfGen = 0, trShown = [], trShownAt = 0, trNextAt = 0;
+  let onlineBusy = false, onlineAt = 0, prevUnk = new Set(), triedUnk = new Set();
+  const TR_GAP = 2800;
+
+  function liveTranslateOn() { return LS.get('liveTranslate', true) !== false; }
+
+  function renderTrLine(line) {
+    const H = window.ForintHuDe;
+    const same = H.fold(line.de) === H.fold(line.hu);
+    if (same) return `<div class="trLine"><div class="de">${esc(line.hu)}</div></div>`;
+    return `<div class="trLine"><div class="de">${esc(line.de)}</div><div class="hu">${esc(line.hu)}</div></div>`;
+  }
+
+  function renderTrPanel() {
+    const on = liveTranslateOn();
+    const btn = $('#btnLiveTr');
+    if (btn) {
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.textContent = on ? 'Übersetzen: an' : 'Übersetzen: aus';
+      btn.classList.toggle('on', on);
+    }
+    const panel = $('#trPanel');
+    if (!panel) return;
+    const camOn = $('#camStart').classList.contains('hidden');
+    if (!on || !camOn) { panel.classList.add('hidden'); return; }
+    const fresh = trShown.length && (state.paused || Date.now() - trShownAt < 8000);
+    panel.classList.remove('hidden');
+    const html = fresh
+      ? trShown.map(renderTrLine).join('')
+      : '<div class="trWait">Schildtext wird gelesen…</div>';
+    const list = $('#trList');
+    if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
+  }
+
+  function sameShelf(a, b) {
+    const H = window.ForintHuDe;
+    return a.length === b.length && a.every((line, i) => H.fold(line.hu) === H.fold(b[i].hu));
+  }
+
+  function applyOnlineMap(map) {
+    const H = window.ForintHuDe;
+    let changed = false;
+    trShown = trShown.map(line => {
+      const de = H.applyWordMap(line.de, map);
+      if (de === line.de || !H.digitsPreserved(line.hu, de)) return line;
+      changed = true;
+      const unknown = (line.unknown || []).filter(w => !map[H.fold(w)]);
+      return { ...line, de, unknown, enriched: true, complete: unknown.length === 0 };
+    });
+    if (changed) { trShownAt = Date.now(); renderTrPanel(); }
+  }
+
+  function considerOnline(lines) {
+    const H = window.ForintHuDe;
+    const words = [];
+    const seen = new Set();
+    lines.forEach(l => H.wordsForOnline(l.unknown).forEach(w => {
+      const k = H.fold(w);
+      if (seen.has(k)) return;
+      seen.add(k);
+      words.push(w);
+    }));
+    const cache = LS.get('huDeCache', {});
+    const cached = {};
+    words.forEach(w => {
+      const k = H.fold(w);
+      const hit = cache[k];
+      if (hit && !/\d/.test(String(hit)) && !/€/.test(String(hit)) && !/\bft\b/i.test(String(hit))) cached[k] = hit;
+    });
+    if (Object.keys(cached).length) applyOnlineMap(cached);
+    const stable = words.filter(w => prevUnk.has(H.fold(w)) && !triedUnk.has(H.fold(w)) && !cached[H.fold(w)]);
+    prevUnk = new Set(words.map(w => H.fold(w)));
+    if (!stable.length || onlineBusy || Date.now() < onlineAt || navigator.onLine === false || !liveTranslateOn()) return;
+    const slice = stable.slice(0, 4);
+    const q = slice.join('\n');
+    if (/\d/.test(q) || q.length > 240) return;
+    slice.forEach(w => triedUnk.add(H.fold(w)));
+    onlineBusy = true;
+    onlineAt = Date.now() + 15000;
+    myMemoryHuDe(q).then(text => {
+      if (!text || !liveTranslateOn()) return;
+      const parts = text.split(/\n/);
+      if (parts.length !== slice.length) return;
+      const map = {};
+      slice.forEach((w, i) => {
+        const de = parts[i].trim();
+        if (!de || /\d/.test(de) || /€/.test(de) || /\bft\b/i.test(de) || /mymemory/i.test(de)) return;
+        const k = H.fold(w);
+        map[k] = de;
+        cache[k] = de;
+      });
+      if (!Object.keys(map).length) return;
+      const fresh = LS.get('huDeCache', {});
+      Object.keys(map).forEach(k => { fresh[k] = map[k]; });
+      LS.set('huDeCache', fresh);
+      applyOnlineMap(map);
+    }).catch(() => {}).finally(() => { onlineBusy = false; });
+  }
+
+  function updateShelfFromOcr(text) {
+    const next = window.ForintHuDe.shelfLines(text);
+    if (next.length) {
+      if (!(sameShelf(trShown, next) && trShown.some(l => l.enriched))) trShown = next;
+      trShownAt = Date.now();
+      considerOnline(trShown);
+    }
+    renderTrPanel();
+  }
+
+  async function readShelf(c) {
+    const gen = ++shelfGen;
+    const wantTr = liveTranslateOn();
     try {
       const w = await getTextWorker();
+      if (gen !== shelfGen || !stream) return;
+      if (wantTr) await w.setParameters({ tessedit_pageseg_mode: '6' });
       const { data } = await w.recognize(c);
-      const txt = ' ' + P.normName(data.text) + ' ';
+      if (gen !== shelfGen) return;
+      const text = data.text || '';
+      state.labelOcr = text;
+      const txt = ' ' + P.normName(text) + ' ';
       const keys = [...new Set(state.scans.map(s => s.key))].filter(k => k.length >= 4);
       const hit = keys.find(k => txt.includes(' ' + k + ' ')) || keys.find(k => k.split(' ').filter(t => t.length >= 4).every(t => txt.includes(t)) && k.split(' ').some(t => t.length >= 4));
-      state.labelOcr = data.text || '';
       if (hit) { matched = state.scans.find(s => s.key === hit); matchedAt = Date.now(); }
+      if (wantTr && liveTranslateOn()) updateShelfFromOcr(text);
     } catch (e) { console.warn(e); }
+    finally {
+      if (wantTr) {
+        try {
+          const w = await getTextWorker();
+          if (gen === shelfGen) await w.setParameters({ tessedit_pageseg_mode: '3' });
+        } catch (e) { /* Worker bleibt nutzbar */ }
+      }
+    }
   }
+
+  $('#btnLiveTr').addEventListener('click', () => {
+    const on = !liveTranslateOn();
+    LS.set('liveTranslate', on);
+    if (on) trNextAt = 0;
+    renderTrPanel();
+  });
 
   function renderOverlay() {
     const ov = $('#overlay');
@@ -314,6 +452,7 @@
     const last = matched && Date.now() - matchedAt < 8000 ? matched : null;
     $('#ovLast').classList.toggle('hidden', !last);
     if (last) { $('#ovLast').textContent = `${last.name} · ${lastText(last)}`; ov.classList.remove('hidden'); }
+    renderTrPanel();
   }
 
   $('#btnPause').addEventListener('click', () => {
@@ -897,6 +1036,14 @@
   showLastFuel();
 
   function wantTranslate() { return LS.get('translateReceipt', true) !== false; }
+  async function myMemoryHuDe(q) {
+    const r = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q) + '&langpair=hu|de');
+    if (!r.ok) return null;
+    const j = await r.json();
+    const text = j && j.responseData && j.responseData.translatedText;
+    if (!text || j.quotaFinished || j.responseStatus !== 200 || /MYMEMORY WARNING|QUERY LENGTH|INVALID LANGUAGE/i.test(text)) return null;
+    return String(text);
+  }
   function scanNameFromOcr(text) {
     const H = window.ForintHuDe;
     const lines = String(text || '').split(/\n/).map(s => s.trim()).filter(s => /[A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű]{3}/.test(s));
@@ -937,11 +1084,8 @@
       for (const chunk of chunks) {
         try {
           const q = chunk.map(p => p.hu).join('\n');
-          const r = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q) + '&langpair=hu|de');
-          if (!r.ok) continue;
-          const j = await r.json();
-          const text = j && j.responseData && j.responseData.translatedText;
-          if (!text || j.quotaFinished || j.responseStatus !== 200 || /MYMEMORY WARNING|QUERY LENGTH|INVALID LANGUAGE/i.test(text)) continue;
+          const text = await myMemoryHuDe(q);
+          if (!text) continue;
           const lines = String(text).split(/\n/);
           if (lines.length !== chunk.length) continue;
           chunk.forEach((p, i) => {
@@ -984,6 +1128,7 @@
     try {
       const c = await prepReceiptImage(file);
       const w = await getTextWorker();
+      shelfGen++;
       await w.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' });
       const { data } = await w.recognize(c);
       await w.setParameters({ tessedit_pageseg_mode: '3' });
@@ -1158,6 +1303,7 @@
   });
 
   // ---------------- Start ----------------
+  renderTrPanel();
   importSetupFromHash();
   bootFuelLocation(false);
   renderReceiptList();

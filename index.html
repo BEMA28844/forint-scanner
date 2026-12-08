@@ -31,6 +31,10 @@
     <div id="camWrap">
       <video id="video" playsinline muted autoplay></video>
       <div id="scanFrame"><span id="scanHint">Preisschild in den Rahmen halten</span></div>
+      <div id="trPanel" class="hidden" aria-label="Übersetzung">
+        <div class="trHead">Übersetzung</div>
+        <div id="trList"></div>
+      </div>
       <div id="overlay" class="hidden">
         <div id="ovEur">–</div>
         <div id="ovHuf">–</div>
@@ -45,9 +49,12 @@
       <div id="marketPill" class="pill"></div>
     </div>
     <div class="camActions">
-      <button id="btnPause" class="secondary">⏸ Pause</button>
-      <button id="btnSave" class="primary">⭐ Merken</button>
-      <button id="btnManual" class="secondary">⌨︎ Eingeben</button>
+      <button id="btnLiveTr" class="secondary" type="button" aria-pressed="true">Übersetzen: an</button>
+      <div class="camRow">
+        <button id="btnPause" class="secondary">⏸ Pause</button>
+        <button id="btnSave" class="primary">⭐ Merken</button>
+        <button id="btnManual" class="secondary">⌨︎ Eingeben</button>
+      </div>
     </div>
   </section>
 
