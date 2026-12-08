@@ -238,19 +238,32 @@
   $('#btnStartCam').addEventListener('click', startCamera);
 
   function grabCrop() {
-    const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return null;
-    // sichtbaren Bereich (object-fit: cover) berechnen und Rahmen (8%..92%, 30%..60%) darauf abbilden
-    const el = video.getBoundingClientRect();
-    const scale = Math.max(el.width / vw, el.height / vh);
-    const dispW = vw * scale, dispH = vh * scale;
-    const offX = (dispW - el.width) / 2, offY = (dispH - el.height) / 2;
-    const sx = (offX + el.width * 0.04) / scale, sy = (offY + el.height * 0.30) / scale;
-    const sw = (el.width * 0.92) / scale, sh = (el.height * 0.30) / scale;
-    const target = Math.min(1000, sw);
-    const k = target / sw;
-    canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
+    // Dieselbe Fläche für Preis und Übersetzung: das Innere des sichtbaren Rahmens,
+    // über object-fit: cover in Videokoordinaten (nicht ein festes Prozentband).
+    const view = video.getBoundingClientRect();
+    const frameEl = $('#scanFrame');
+    if (!view.width || !view.height || !frameEl || !window.ForintCrop) return null;
+    const fr = frameEl.getBoundingClientRect();
+    const cs = getComputedStyle(frameEl);
+    const bl = parseFloat(cs.borderLeftWidth) || 0;
+    const br = parseFloat(cs.borderRightWidth) || 0;
+    const bt = parseFloat(cs.borderTopWidth) || 0;
+    const bb = parseFloat(cs.borderBottomWidth) || 0;
+    const mapped = window.ForintCrop.mapCoverCrop(vw, vh, view.width, view.height, {
+      x: (fr.left - view.left) + bl,
+      y: (fr.top - view.top) + bt,
+      w: Math.max(1, fr.width - bl - br),
+      h: Math.max(1, fr.height - bt - bb),
+    });
+    if (!mapped) return null;
+    const target = Math.min(1000, mapped.sw);
+    const k = target / mapped.sw;
+    canvas.width = Math.max(1, Math.round(mapped.sw * k));
+    canvas.height = Math.max(1, Math.round(mapped.sh * k));
     ctx.filter = 'grayscale(1) contrast(1.6)';
-    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(video, mapped.sx, mapped.sy, mapped.sw, mapped.sh, 0, 0, canvas.width, canvas.height);
     ctx.filter = 'none';
     return canvas;
   }
@@ -295,17 +308,21 @@
   }
 
   let matched = null, matchedAt = 0;
-  let shelfGen = 0, trShown = [], trShownAt = 0, trNextAt = 0;
-  let onlineBusy = false, onlineAt = 0, prevUnk = new Set(), triedUnk = new Set();
+  let shelfGen = 0, trShown = [], trShownAt = 0, trNote = '', trNextAt = 0, trTimer = 0, trReq = 0, trActiveKey = '';
+  let onlineBusy = false, stickKey = '', shownKey = '';
+  const trGate = window.ForintHuDe.createTranslateGate({ stableReads: 2, debounceMs: 700, minIntervalMs: 8000 });
   const TR_GAP = 2800;
 
   function liveTranslateOn() { return LS.get('liveTranslate', true) !== false; }
 
   function renderTrLine(line) {
     const H = window.ForintHuDe;
-    const same = H.fold(line.de) === H.fold(line.hu);
-    if (same) return `<div class="trLine"><div class="de">${esc(line.hu)}</div></div>`;
-    return `<div class="trLine"><div class="de">${esc(line.de)}</div><div class="hu">${esc(line.hu)}</div></div>`;
+    const hus = line.huLines && line.huLines.length ? line.huLines : (line.hu ? [line.hu] : []);
+    const huHtml = hus.map(h => `<div class="hu">${esc(h)}</div>`).join('');
+    if (!line.de) return `<div class="trLine">${huHtml}</div>`;
+    const same = hus.length === 1 && H.fold(line.de) === H.fold(hus[0]);
+    if (same) return `<div class="trLine"><div class="de">${esc(hus[0])}</div></div>`;
+    return `<div class="trLine"><div class="de">${esc(line.de)}</div>${huHtml}</div>`;
   }
 
   function renderTrPanel() {
@@ -322,86 +339,103 @@
     if (!on || !camOn) { panel.classList.add('hidden'); return; }
     const fresh = trShown.length && (state.paused || Date.now() - trShownAt < 8000);
     panel.classList.remove('hidden');
+    const pending = fresh && trShown.some(l => !l.de);
     const html = fresh
-      ? trShown.map(renderTrLine).join('')
+      ? trShown.map(renderTrLine).join('') + (pending ? '<div class="trWait">Übersetze…</div>' : '')
       : '<div class="trWait">Schildtext wird gelesen…</div>';
     const list = $('#trList');
-    if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
+    if (list && list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html; }
+    const note = $('#trNote');
+    if (note) note.textContent = fresh ? trNote : '';
   }
 
-  function sameShelf(a, b) {
-    const H = window.ForintHuDe;
-    return a.length === b.length && a.every((line, i) => H.fold(line.hu) === H.fold(b[i].hu));
-  }
-
-  function applyOnlineMap(map) {
-    const H = window.ForintHuDe;
-    let changed = false;
-    trShown = trShown.map(line => {
-      const de = H.applyWordMap(line.de, map);
-      if (de === line.de || !H.digitsPreserved(line.hu, de)) return line;
-      changed = true;
-      const unknown = (line.unknown || []).filter(w => !map[H.fold(w)]);
-      return { ...line, de, unknown, enriched: true, complete: unknown.length === 0 };
-    });
-    if (changed) { trShownAt = Date.now(); renderTrPanel(); }
-  }
-
-  function considerOnline(lines) {
-    const H = window.ForintHuDe;
-    const words = [];
-    const seen = new Set();
-    lines.forEach(l => H.wordsForOnline(l.unknown).forEach(w => {
-      const k = H.fold(w);
-      if (seen.has(k)) return;
-      seen.add(k);
-      words.push(w);
-    }));
-    const cache = LS.get('huDeCache', {});
-    const cached = {};
-    words.forEach(w => {
-      const k = H.fold(w);
-      const hit = cache[k];
-      if (hit && !/\d/.test(String(hit)) && !/€/.test(String(hit)) && !/\bft\b/i.test(String(hit))) cached[k] = hit;
-    });
-    if (Object.keys(cached).length) applyOnlineMap(cached);
-    const stable = words.filter(w => prevUnk.has(H.fold(w)) && !triedUnk.has(H.fold(w)) && !cached[H.fold(w)]);
-    prevUnk = new Set(words.map(w => H.fold(w)));
-    if (!stable.length || onlineBusy || Date.now() < onlineAt || navigator.onLine === false || !liveTranslateOn()) return;
-    const slice = stable.slice(0, 4);
-    const q = slice.join('\n');
-    if (/\d/.test(q) || q.length > 240) return;
-    slice.forEach(w => triedUnk.add(H.fold(w)));
-    onlineBusy = true;
-    onlineAt = Date.now() + 15000;
-    myMemoryHuDe(q).then(text => {
-      if (!text || !liveTranslateOn()) return;
-      const parts = text.split(/\n/);
-      if (parts.length !== slice.length) return;
-      const map = {};
-      slice.forEach((w, i) => {
-        const de = parts[i].trim();
-        if (!de || /\d/.test(de) || /€/.test(de) || /\bft\b/i.test(de) || /mymemory/i.test(de)) return;
-        const k = H.fold(w);
-        map[k] = de;
-        cache[k] = de;
-      });
-      if (!Object.keys(map).length) return;
-      const fresh = LS.get('huDeCache', {});
-      Object.keys(map).forEach(k => { fresh[k] = map[k]; });
-      LS.set('huDeCache', fresh);
-      applyOnlineMap(map);
-    }).catch(() => {}).finally(() => { onlineBusy = false; });
+  function rememberLineCache(cache, key, de) {
+    cache[key] = de;
+    const keys = Object.keys(cache);
+    while (keys.length > 100) delete cache[keys.shift()];
+    LS.set('huDeLineCache', cache);
   }
 
   function updateShelfFromOcr(text) {
-    const next = window.ForintHuDe.shelfLines(text);
-    if (next.length) {
-      if (!(sameShelf(trShown, next) && trShown.some(l => l.enriched))) trShown = next;
+    const H = window.ForintHuDe;
+    const lines = H.shelfTextLines(text);
+    let key = lines.map(l => H.fold(l)).join('\n');
+    if (!key) { renderTrPanel(); return; }
+    // Ein verrutschter Buchstabe soll die laufende Übersetzung nicht verwerfen.
+    if (stickKey && H.nearKey(stickKey, key)) key = stickKey;
+    else stickKey = key;
+    const decision = trGate.observe(key, Date.now());
+    if (decision.state === 'same') {
       trShownAt = Date.now();
-      considerOnline(trShown);
+      renderTrPanel();
+      return;
     }
+    const cache = LS.get('huDeLineCache', {});
+    const offline = navigator.onLine === false;
+    const plan = H.composeShelf(lines, cache, { mode: offline ? 'offline' : 'pending' });
+    const keepOnline = decision.state === 'unstable' && shownKey && H.nearKey(shownKey, key) && trShown.some(l => l.via === 'online');
+    if (!keepOnline) {
+      trActiveKey = key;
+      shownKey = key;
+      trShown = plan.show;
+      trNote = plan.note;
+      trShownAt = Date.now();
+    } else trShownAt = Date.now();
+    clearTimeout(trTimer);
+    if (offline || !plan.pending.length) {
+      if (!offline && !plan.pending.length) trGate.markSent(key, Date.now());
+      renderTrPanel();
+      return;
+    }
+    // MyMemory erst, wenn derselbe Text zweimal da war und die Entprellung vorbei ist.
+    if (decision.state === 'unstable') { renderTrPanel(); return; }
+    if (decision.state === 'send' && !onlineBusy) translateShelf(lines, key);
+    else if (decision.waitMs) trTimer = setTimeout(() => updateShelfFromOcr(text), decision.waitMs + 30);
     renderTrPanel();
+  }
+
+  async function translateShelf(lines, key) {
+    const H = window.ForintHuDe;
+    const token = ++trReq;
+    trGate.markSent(key, Date.now());
+    const cache = LS.get('huDeLineCache', {});
+    const plan = H.composeShelf(lines, cache, { mode: 'pending' });
+    if (!plan.pending.length || navigator.onLine === false) {
+      const done = H.composeShelf(lines, cache, { mode: navigator.onLine === false ? 'offline' : 'failed' });
+      if (token !== trReq || key !== trActiveKey) return;
+      trShown = done.show;
+      trNote = done.note;
+      trShownAt = Date.now();
+      renderTrPanel();
+      return;
+    }
+    onlineBusy = true;
+    try {
+      const text = await myMemoryHuDe(plan.pending.join('\n'));
+      if (token !== trReq || key !== trActiveKey || !liveTranslateOn()) return;
+      const bundled = text ? H.bundleMachineTranslation(plan.pending, text) : null;
+      const fresh = LS.get('huDeLineCache', {});
+      if (bundled && bundled.mode === 'lines') {
+        plan.pending.forEach((hu, i) => rememberLineCache(fresh, H.fold(hu), bundled.parts[i]));
+      } else if (bundled && bundled.mode === 'block') {
+        rememberLineCache(fresh, H.fold(plan.pending.join('\n')), bundled.de);
+      }
+      const mode = bundled ? 'pending' : 'failed';
+      const done = H.composeShelf(lines, LS.get('huDeLineCache', {}), { mode });
+      if (token !== trReq || key !== trActiveKey) return;
+      trShown = done.show;
+      trNote = done.note;
+      trShownAt = Date.now();
+    } catch (e) {
+      if (token !== trReq || key !== trActiveKey) return;
+      const done = H.composeShelf(lines, LS.get('huDeLineCache', {}), { mode: 'failed' });
+      trShown = done.show;
+      trNote = done.note || 'Nur Wörterbuch (offline)';
+      trShownAt = Date.now();
+    } finally {
+      onlineBusy = false;
+      renderTrPanel();
+    }
   }
 
   async function readShelf(c) {
@@ -435,8 +469,10 @@
     const on = !liveTranslateOn();
     LS.set('liveTranslate', on);
     if (on) trNextAt = 0;
+    else { clearTimeout(trTimer); trReq++; }
     renderTrPanel();
   });
+  window.addEventListener('online', () => { trGate.forget(); });
 
   function renderOverlay() {
     const ov = $('#overlay');
