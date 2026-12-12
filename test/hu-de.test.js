@@ -116,7 +116,7 @@ t('price OCR path is unchanged in the app', () => {
   const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
   const sw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
   assert.ok(app.includes("tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%'"));
-  assert.ok(sw.includes("const VERSION = 'forint-v1.5.1'"));
+  assert.ok(sw.includes("const VERSION = 'forint-v1.5.2'"));
   assert.ok(sw.includes("'js/crop.js'"));
   assert.ok(app.includes('ForintCrop.mapCoverCrop'));
   assert.ok(app.includes("('#scanFrame')"));
@@ -177,6 +177,36 @@ t('MyMemory answers are checked and can be one block', () => {
   const lines = H.bundleMachineTranslation(['alma', 'tej'], 'Apfel\nMilch');
   assert.strictEqual(lines.mode, 'lines');
   assert.deepStrictEqual(lines.parts, ['Apfel', 'Milch']);
+});
+
+t('ocr cleanup restores accents, joins hyphenation and drops noise', () => {
+  const joined = H.cleanOcrForShelf('Lakásbiztosí-\ntás a jövő hónap-\ntól él.');
+  assert.ok(joined.includes('Lakásbiztosítás'), joined);
+  assert.ok(joined.includes('hónaptól'), joined);
+  assert.ok(!joined.includes('\n'), joined);
+  const restored = H.shelfTextLines('Koszonjuk szepen a gyors valaszt.');
+  assert.ok(restored[0].includes('Köszönjük'), restored[0]);
+  assert.ok(restored[0].includes('szépen'), restored[0]);
+  assert.ok(restored[0].includes('választ'), restored[0]);
+  const noise = H.shelfTextLines('A\n|||\nx\nNyitva\n1 299 Ft');
+  assert.deepStrictEqual(noise.map(l => H.fold(l)), ['nyitva']);
+});
+
+t('menu, sign and letter lines translate further offline', () => {
+  const beforeLetter = 'Kedves Kövessi Péterné! Danke szépen a gyors választ.';
+  const letter = H.shelfLines('Kedves Kövessi Péterné! Köszönjük szépen a gyors választ.')[0];
+  assert.ok(letter.de.includes('Sehr geehrte'), letter.de);
+  assert.ok(/vielen Dank/i.test(letter.de), letter.de);
+  assert.ok(/schnelle Antwort/i.test(letter.de), letter.de);
+  assert.notStrictEqual(letter.de, beforeLetter);
+  assert.strictEqual(H.shelfLines('Gulyásleves')[0].de, 'Gulaschsuppe');
+  assert.strictEqual(H.shelfLines('Túrós palacsinta')[0].de, 'Quarkpalatschinke');
+  const fried = H.shelfLines('Rántott csirkecomb hasábburgonyával')[0].de;
+  assert.ok(/paniert/i.test(fried) && /pommes/i.test(fried), fried);
+  const sign = H.shelfLines('Nyitva\nHétfőtől péntekig 8-18 óráig\nVasárnap zárva').map(r => r.de);
+  assert.ok(sign.some(s => s === 'geöffnet'), sign.join(' | '));
+  assert.ok(sign.some(s => /Montag/i.test(s) && /Freitag/i.test(s) && /8-18/.test(s)), sign.join(' | '));
+  assert.ok(sign.some(s => /Sonntag/.test(s) && /geschlossen/.test(s)), sign.join(' | '));
 });
 
 t('small OCR changes count as the same shelf text', () => {

@@ -207,7 +207,11 @@
     return priceWorker;
   }
   async function getTextWorker() {
-    if (!textWorker) textWorker = Tesseract.createWorker('hun', 1, TESS);
+    if (!textWorker) textWorker = (async () => {
+      const w = await Tesseract.createWorker('hun', 1, TESS);
+      try { await w.setParameters({ preserve_interword_spaces: '1' }); } catch (e) { /* hun-Worker bleibt nutzbar */ }
+      return w;
+    })();
     return textWorker;
   }
 
@@ -411,7 +415,7 @@
     }
     onlineBusy = true;
     try {
-      const text = await myMemoryHuDe(plan.pending.join('\n'));
+      const text = await translateHuDeOnline(plan.pending.join('\n'));
       if (token !== trReq || key !== trActiveKey || !liveTranslateOn()) return;
       const bundled = text ? H.bundleMachineTranslation(plan.pending, text) : null;
       const fresh = LS.get('huDeLineCache', {});
@@ -1079,6 +1083,23 @@
     const text = j && j.responseData && j.responseData.translatedText;
     if (!text || j.quotaFinished || j.responseStatus !== 200 || /MYMEMORY WARNING|QUERY LENGTH|INVALID LANGUAGE/i.test(text)) return null;
     return String(text);
+  }
+  // Schlüsseloser Fallback, wenn MyMemory nichts liefert. Kein API-Key.
+  async function googleHuDe(q) {
+    const r = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=hu&tl=de&dt=t&q=' + encodeURIComponent(q));
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!Array.isArray(j) || !Array.isArray(j[0])) return null;
+    const text = j[0].map(part => (part && part[0]) || '').join('').trim();
+    if (!text) return null;
+    return text;
+  }
+  async function translateHuDeOnline(q) {
+    try {
+      const primary = await myMemoryHuDe(q);
+      if (primary) return primary;
+    } catch (e) { /* MyMemory aus, dann der schlüssellose Fallback */ }
+    try { return await googleHuDe(q); } catch (e) { return null; }
   }
   function scanNameFromOcr(text) {
     const H = window.ForintHuDe;
