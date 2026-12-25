@@ -150,11 +150,19 @@
   }
   function refreshEurs() { renderTicker(); renderHistory(); }
 
+  function tickerPriceClass(s) {
+    const cmp = P.deCompare(hufToEur(s.huf), s.deEur);
+    return cmp && (cmp.kind === 'dearer' || cmp.kind === 'cheaper') ? cmp.kind : '';
+  }
   function renderTicker() {
     const items = state.scans.slice(0, 20);
     const inner = $('#tickerInner');
     if (!items.length) { inner.innerHTML = '<span>Noch keine Preise gespeichert – scanne ein Preisschild oder einen Kassenbon.</span>'; return; }
-    const html = items.map(s => `<span>${esc(s.name)} – <b>${esc(P.formatHuf(s.huf))}</b> (${esc(P.formatEur(hufToEur(s.huf)))}) – ${esc(s.market || '?')}</span>`).join('');
+    const html = items.map(s => {
+      const kind = tickerPriceClass(s);
+      const cls = kind ? ` class="${kind}"` : '';
+      return `<span>${esc(s.name)} – <b${cls}>${esc(P.formatHuf(s.huf))}</b> <span class="tickEur${kind ? ' ' + kind : ''}">(${esc(P.formatEur(hufToEur(s.huf)))})</span> – ${esc(s.market || '?')}</span>`;
+    }).join('');
     inner.innerHTML = html;
     inner.style.animationDuration = Math.max(20, items.length * 7) + 's';
   }
