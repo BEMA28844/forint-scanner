@@ -29,7 +29,8 @@ main{flex:1;position:relative;overflow:hidden}
 #ovEur{font-size:2.4rem;font-weight:800;color:var(--accent2);line-height:1.1}
 #ovHuf{font-size:1rem;color:#d6e6dd}
 #ovLast{margin-top:4px;font-size:.85rem;color:#fff;border-top:1px solid #345;padding-top:4px}
-#trPanel{position:absolute;left:8px;right:8px;top:36px;bottom:calc(16px + min(20%, calc(48% - 128px)) + 120px);height:auto;display:flex;flex-direction:column;overflow:hidden;z-index:3;pointer-events:auto;background:rgba(8,16,28,.94);border:1px solid #7eb6ff;border-radius:14px;padding:8px 12px 8px;box-shadow:0 2px 12px rgba(0,0,0,.45)}
+#trPanel{position:absolute;left:8px;right:8px;top:36px;bottom:calc(20px + min(20%, calc(48% - 128px)));height:auto;display:flex;flex-direction:column;overflow:hidden;z-index:3;pointer-events:auto;background:rgba(8,16,28,.94);border:1px solid #7eb6ff;border-radius:14px;padding:8px 12px 8px;box-shadow:0 2px 12px rgba(0,0,0,.45)}
+#camWrap.priceShown #trPanel{bottom:calc(16px + min(20%, calc(48% - 128px)) + 118px)}
 #trPanel .trHead{font-size:.75rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#9ec4ea;flex:0 0 auto;line-height:1.2}
 #trList{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain}
 .trLine{margin-top:8px}
@@ -51,11 +52,27 @@ main{flex:1;position:relative;overflow:hidden}
 .toolbar>*{flex:1}
 .list{list-style:none;margin:0;padding:0}
 .list li{background:var(--card);border-radius:12px;padding:10px 12px;margin-bottom:8px}
-.list .t{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.list .t{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-weight:600}
+.list .t>span:first-child{min-width:0;overflow-wrap:anywhere}
 .list .eur{color:var(--accent2)}
 .list .m{font-size:.85rem;color:var(--muted)}
 .list .acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
 .list .acts a,.list .acts button{flex:1;background:#2a3631;color:var(--fg);text-decoration:none;border-radius:10px;padding:8px;text-align:center;font-size:.9rem}
+.list .priceBtn{flex:0 1 auto;background:transparent;color:var(--fg);padding:2px 0 2px 6px;font-weight:600;text-align:right;border-radius:8px;white-space:nowrap;line-height:1.25}
+.list .priceBtn .eur{color:var(--accent2)}
+.list li.editing{outline:1px solid var(--accent)}
+.list .editHufLabel{margin:8px 0 0;color:var(--muted)}
+.list .hufEdit{margin-top:4px;font-size:1.15rem;font-weight:700}
+.list .editPrices{margin-top:8px;align-items:flex-end}
+.list .editPrices label{margin:0;min-width:0}
+.list .editPrices input{margin-top:4px}
+.list .deEurEdit{font-size:1.05rem;font-weight:700}
+.list .acts .saveEdit{background:var(--accent);color:#04140b;font-weight:600}
+.list .deCmp{margin-top:6px;padding:6px 8px;border-radius:10px;font-size:.82rem;line-height:1.3;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.list .deCmp .dePrice{font-weight:700}
+.list .deCmp.cheaper{background:rgba(47,191,113,.14);color:#9ee0bc}
+.list .deCmp.dearer{background:rgba(255,176,80,.14);color:#ffcc8a}
+.list .deCmp.same{background:#24302b;color:var(--muted)}
 .fuelprices{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;font-size:.9rem}
 .fuelprices b{color:var(--accent2)}
 .fuelprices .missing{color:var(--muted);font-weight:600}

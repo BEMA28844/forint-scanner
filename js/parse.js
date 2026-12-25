@@ -85,6 +85,68 @@
     return best ? { value: best.value, raw: best.raw, explicit: best.explicit, unit: best.unit } : null;
   }
 
+  // Handeingabe auf der Verlaufsseite: ganze Forint, Komma oder Punkt, optional Tausendertrenner.
+  function parseManualHuf(input) {
+    let s = String(input ?? '').trim();
+    if (!s) return null;
+    s = s.replace(/\s*(ft|huf|forint)\s*$/i, '').trim();
+    s = s.replace(/[\u00a0\u202f\u2009 ']/g, '');
+    if (!s) return null;
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+    else s = s.replace(',', '.');
+    if (!/^\d+(\.\d+)?$/.test(s)) return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    const rounded = Math.round(n);
+    return rounded > 0 ? rounded : null;
+  }
+
+  // Optionaler DE-Vergleichspreis: leer = entfernen, sonst Euro mit Komma oder Punkt.
+  function parseManualEur(input) {
+    let s = String(input ?? '').trim();
+    if (!s) return { ok: true, value: null };
+    s = s.replace(/\s*(€|eur|euro)\s*$/i, '').trim();
+    s = s.replace(/[\u00a0\u202f\u2009 ']/g, '');
+    if (!s) return { ok: true, value: null };
+    if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s)) s = s.replace(/,/g, '');
+    else s = s.replace(',', '.');
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) return { ok: false, value: null };
+    const n = Number(s);
+    if (!Number.isFinite(n) || n <= 0) return { ok: false, value: null };
+    return { ok: true, value: Math.round(n * 100) / 100 };
+  }
+
+  function roundEur(n) {
+    return Math.round(Number(n) * 100) / 100;
+  }
+
+  // Vergleich Ungarn (€, aktueller Kurs) gegen den deutschen Preis.
+  function deCompare(huEur, deEur) {
+    if (!(deEur > 0) || huEur == null || !Number.isFinite(huEur)) return null;
+    const hu = roundEur(huEur);
+    const de = roundEur(deEur);
+    const diff = roundEur(hu - de);
+    const pct = Math.round((diff / de) * 100);
+    const kind = diff < 0 ? 'cheaper' : diff > 0 ? 'dearer' : 'same';
+    return { hu, de, diff, pct, kind };
+  }
+
+  function formatSignedEur(n) {
+    if (n == null || !Number.isFinite(n)) return '–';
+    const rounded = roundEur(n);
+    if (rounded === 0) return formatEur(0);
+    return (rounded > 0 ? '+' : '-') + formatEur(Math.abs(rounded));
+  }
+
+  function formatSignedPct(n) {
+    if (n == null || !Number.isFinite(n)) return '–';
+    const rounded = Math.round(n);
+    if (rounded === 0) return '0 %';
+    return (rounded > 0 ? '+' : '') + rounded + ' %';
+  }
+
   function formatHuf(n) {
     if (n == null || !Number.isFinite(n)) return '–';
     return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, NBSP) + NBSP + 'Ft';
@@ -145,5 +207,5 @@
     return { items: items.filter(i => i.huf > 0), discounts: items.filter(i => i.huf < 0), total, market: detectMarket(text) };
   }
 
-  return { findPrices, bestPrice, tokenToHuf, formatHuf, formatEur, normName, parseReceipt, detectMarket, normalizeOcr };
+  return { findPrices, bestPrice, tokenToHuf, parseManualHuf, parseManualEur, deCompare, formatSignedEur, formatSignedPct, formatHuf, formatEur, normName, parseReceipt, detectMarket, normalizeOcr };
 });
