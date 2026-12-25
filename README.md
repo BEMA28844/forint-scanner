@@ -3,7 +3,7 @@
 Statische Web-App ohne Backend. Alle Daten bleiben lokal (IndexedDB/localStorage).
 
 - `index.html`, `css/`, `js/app.js` (Logik), `js/parse.js` (Preis-/Bon-Parser), `js/hu-de.js` (Ungarisch→Deutsch, offline), `js/fuel.js` (Tankstellen/Preise), `js/db.js`
-- Verlauf: gespeicherte Preise lassen sich auf der Karte ändern (Preis antippen oder „Ändern“). Der Euro-Betrag wird mit dem aktuellen Kurs neu berechnet.
+- Verlauf: gespeicherte Preise lassen sich auf der Karte ändern (Preis antippen oder „Ändern“). Der Euro-Betrag wird mit dem aktuellen Kurs neu berechnet. Optional kann ein deutscher Vergleichspreis in Euro hinterlegt werden; die Karte zeigt dann, ob der ungarische Preis günstiger, teurer oder gleich ist.
 - Kamera: der weiße Rahmen behält seine Größe und sitzt unten über der Bedienleiste. Darüber füllt die Übersetzung den restlichen Platz bis knapp über den Rahmen und scrollt. Der Text im Rahmen wird bereinigt (Akzente, Bindestriche, Rauschzeilen) und als Satz an MyMemory (`hu|de`) geschickt; ohne Antwort an die schlüssellose Google-Schnittstelle. Das Wörterbuch gilt offline oder als Fallback. Preise gehen nicht durch den Übersetzer.
 - `vendor/leaflet/` Karte im Tanken-Tab (lokal, OSM-Kacheln)
 - `sw.js` Service Worker (offline, cache-first). **Bei jeder Änderung `VERSION` in sw.js erhöhen**, sonst sieht das iPhone die alte Version.

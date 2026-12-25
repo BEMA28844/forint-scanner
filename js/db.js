@@ -38,7 +38,7 @@ const DB = (() => {
     add: (rec) => tx('readwrite', s => s.add(rec)),
     addMany: (recs) => tx('readwrite', s => { recs.forEach(r => s.add(r)); }),
     del: (id) => tx('readwrite', s => s.delete(id)),
-    updatePrice: (id, huf, eurPerHuf) => open().then(db => new Promise((res, rej) => {
+    updatePrice: (id, huf, eurPerHuf, deEur) => open().then(db => new Promise((res, rej) => {
       const names = ['scans'].concat(db.objectStoreNames.contains('receipts') ? ['receipts'] : []);
       const t = db.transaction(names, 'readwrite');
       const scanStore = t.objectStore('scans');
@@ -49,6 +49,8 @@ const DB = (() => {
         const oldHuf = scan.huf;
         scan.huf = huf;
         scan.eurPerHuf = eurPerHuf;
+        if (deEur == null || !(deEur > 0)) delete scan.deEur;
+        else scan.deEur = deEur;
         scanStore.put(scan);
         if (!scan.receiptId || !db.objectStoreNames.contains('receipts')) return;
         const recStore = t.objectStore('receipts');

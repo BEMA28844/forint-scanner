@@ -159,10 +159,19 @@
     inner.style.animationDuration = Math.max(20, items.length * 7) + 's';
   }
 
-  let editingId = null, editingDraft = '', editingFocus = false;
+  let editingId = null, editingDraft = '', editingDeDraft = '', editingFocus = false;
   function previewEditEur(raw) {
     const huf = P.parseManualHuf(raw);
     return huf > 0 ? P.formatEur(hufToEur(huf)) : '–';
+  }
+  function deDraftFrom(s) {
+    return s && s.deEur > 0 ? String(s.deEur).replace('.', ',') : '';
+  }
+  function deCompareHtml(s) {
+    const cmp = P.deCompare(hufToEur(s.huf), s.deEur);
+    if (!cmp) return '';
+    const label = cmp.kind === 'cheaper' ? 'günstiger in Ungarn' : cmp.kind === 'dearer' ? 'teurer in Ungarn' : 'gleich';
+    return `<div class="deCmp ${cmp.kind}"><span class="dePrice">DE: ${esc(P.formatEur(cmp.de))}</span><span>${esc(P.formatSignedEur(cmp.diff))} (${esc(P.formatSignedPct(cmp.pct))}) · ${label}</span></div>`;
   }
   function historyMeta(s) {
     const prev = lastFor(s.name, s.id) && state.scans.find(x => x.key === s.key && x.ts < s.ts);
@@ -172,25 +181,32 @@
   function renderHistory() {
     const q = P.normName($('#histSearch').value);
     const list = state.scans.filter(s => !q || P.normName(s.name + ' ' + s.market).includes(q));
-    if (editingId && !list.some(s => s.id === editingId)) { editingId = null; editingDraft = ''; }
+    if (editingId && !list.some(s => s.id === editingId)) { editingId = null; editingDraft = ''; editingDeDraft = ''; }
     const active = document.activeElement;
-    const keepCaret = !editingFocus && active && active.classList && active.classList.contains('hufEdit');
+    const editingField = active && active.classList && (active.classList.contains('hufEdit') || active.classList.contains('deEurEdit')) ? active.classList.contains('deEurEdit') ? '.deEurEdit' : '.hufEdit' : '';
+    const keepCaret = !editingFocus && !!editingField;
     const caret = keepCaret ? active.selectionStart : null;
     $('#histList').innerHTML = list.length ? list.map(s => {
       if (editingId === s.id) {
         return `<li class="editing" data-id="${s.id}"><div class="t"><span>${esc(s.name)}</span><span class="eur editEurLive">${esc(previewEditEur(editingDraft))}</span></div>
         <div class="m">${historyMeta(s)}</div>
-        <label class="editHufLabel">Preis (Ft)
-          <input class="hufEdit" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="${esc(editingDraft)}" aria-label="Preis in Forint">
-        </label>
+        <div class="row editPrices">
+          <label>Preis (Ft)
+            <input class="hufEdit" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="${esc(editingDraft)}" aria-label="Preis in Forint">
+          </label>
+          <label>DE-Vergleichspreis (€)
+            <input class="deEurEdit" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="optional, z. B. 1,99" value="${esc(editingDeDraft)}" aria-label="DE-Vergleichspreis in Euro">
+          </label>
+        </div>
         <div class="acts"><button type="button" class="saveEdit" data-save="${s.id}">Speichern</button><button type="button" data-cancel="${s.id}">Abbrechen</button></div></li>`;
       }
       return `<li data-id="${s.id}"><div class="t"><span>${esc(s.name)}</span><button type="button" class="priceBtn" data-edit="${s.id}" aria-label="Preis von ${esc(s.name)} ändern">${esc(P.formatHuf(s.huf))} <span class="eur">${esc(P.formatEur(hufToEur(s.huf)))}</span></button></div>
         <div class="m">${historyMeta(s)}</div>
+        ${deCompareHtml(s)}
         <div class="acts"><button type="button" data-edit="${s.id}">✏️ Ändern</button><button type="button" data-del="${s.id}">🗑 Löschen</button></div></li>`;
     }).join('') : '<li class="small">Keine Einträge.</li>';
     if (editingFocus || keepCaret) {
-      const input = $('#histList .hufEdit');
+      const input = $('#histList ' + (keepCaret ? editingField : '.hufEdit'));
       const selectAll = editingFocus;
       editingFocus = false;
       if (input) {
@@ -206,20 +222,25 @@
     if (!s) return;
     editingId = s.id;
     editingDraft = String(s.huf);
+    editingDeDraft = deDraftFrom(s);
     editingFocus = true;
     renderHistory();
   }
   function cancelEdit() {
     editingId = null;
     editingDraft = '';
+    editingDeDraft = '';
     renderHistory();
   }
   async function saveEdit(id) {
     const huf = P.parseManualHuf(editingDraft);
     if (!(huf > 0)) { toast('Kein gültiger Preis'); const input = $('#histList .hufEdit'); if (input) input.focus(); return; }
-    await DB.updatePrice(Number(id), huf, state.eurPerHuf);
+    const de = P.parseManualEur(editingDeDraft);
+    if (!de.ok) { toast('Kein gültiger DE-Vergleichspreis'); const input = $('#histList .deEurEdit'); if (input) input.focus(); return; }
+    await DB.updatePrice(Number(id), huf, state.eurPerHuf, de.value);
     editingId = null;
     editingDraft = '';
+    editingDeDraft = '';
     await loadScans();
     await renderReceiptList();
     toast(`Preis geändert: ${P.formatHuf(huf)}`);
@@ -232,23 +253,30 @@
     if (btn.dataset.save) { await saveEdit(btn.dataset.save); return; }
     const id = btn.dataset.del; if (!id) return;
     if (!confirm('Eintrag löschen?')) return;
-    if (editingId === Number(id)) { editingId = null; editingDraft = ''; }
+    if (editingId === Number(id)) { editingId = null; editingDraft = ''; editingDeDraft = ''; }
     await DB.del(Number(id)); await loadScans();
   });
   $('#histList').addEventListener('input', (e) => {
-    if (!e.target.classList.contains('hufEdit')) return;
-    editingDraft = e.target.value;
-    const eur = $('#histList .editEurLive');
-    if (eur) eur.textContent = previewEditEur(editingDraft);
+    if (e.target.classList.contains('hufEdit')) {
+      editingDraft = e.target.value;
+      const eur = $('#histList .editEurLive');
+      if (eur) eur.textContent = previewEditEur(editingDraft);
+      return;
+    }
+    if (e.target.classList.contains('deEurEdit')) editingDeDraft = e.target.value;
   });
   $('#histList').addEventListener('keydown', (e) => {
-    if (!e.target.classList.contains('hufEdit')) return;
+    if (!e.target.classList.contains('hufEdit') && !e.target.classList.contains('deEurEdit')) return;
     if (e.key === 'Enter') { e.preventDefault(); saveEdit(editingId); }
     if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
   });
   $('#btnExport').addEventListener('click', () => {
-    const rows = [['Datum', 'Artikel', 'Preis HUF', 'Preis EUR', 'Markt', 'Quelle']]
-      .concat(state.scans.map(s => [new Date(s.ts).toISOString(), s.name, s.huf, (hufToEur(s.huf) || 0).toFixed(2), s.market, s.src]));
+    const rows = [['Datum', 'Artikel', 'Preis HUF', 'Preis EUR', 'Markt', 'Quelle', 'DE-Vergleichspreis EUR', 'Differenz EUR', 'Differenz %']]
+      .concat(state.scans.map(s => {
+        const hu = hufToEur(s.huf);
+        const cmp = P.deCompare(hu, s.deEur);
+        return [new Date(s.ts).toISOString(), s.name, s.huf, (hu || 0).toFixed(2), s.market, s.src, cmp ? cmp.de.toFixed(2) : '', cmp ? cmp.diff.toFixed(2) : '', cmp ? String(cmp.pct) : ''];
+      }));
     const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\n');
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
@@ -601,6 +629,7 @@
       if (tr && !tr.complete && src) fillScanTranslation(src);
     }
     $('#svMarket').value = LS.get('fixedMarket', '') || state.market || '';
+    if ($('#svDeEur')) $('#svDeEur').value = '';
     updSaveDlg();
     dlg.showModal();
     if (!$('#svMarket').value) detectMarket().then(m => { if (!$('#svMarket').value) $('#svMarket').value = m; });
@@ -614,8 +643,12 @@
     const huf = parseInt($('#svHuf').value, 10);
     const name = $('#svName').value.trim() || 'Artikel';
     if (!(huf > 0)) { toast('Kein gültiger Preis'); return; }
+    const de = P.parseManualEur($('#svDeEur') ? $('#svDeEur').value : '');
+    if (!de.ok) { toast('Kein gültiger DE-Vergleichspreis'); return; }
     const market = $('#svMarket').value.trim();
-    await DB.add({ name, key: P.normName(name), huf, eurPerHuf: state.eurPerHuf, market, ts: Date.now(), lat: state.pos?.lat, lon: state.pos?.lon, src: 'camera' });
+    const rec = { name, key: P.normName(name), huf, eurPerHuf: state.eurPerHuf, market, ts: Date.now(), lat: state.pos?.lat, lon: state.pos?.lon, src: 'camera' };
+    if (de.value > 0) rec.deEur = de.value;
+    await DB.add(rec);
     await loadScans();
     toast(`Gespeichert: ${name} ${P.formatHuf(huf)}`);
   });

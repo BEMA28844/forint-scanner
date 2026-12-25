@@ -31,6 +31,28 @@ t('manual huf invalid empty', () => assert.strictEqual(P.parseManualHuf(''), nul
 t('manual huf invalid text', () => assert.strictEqual(P.parseManualHuf('abc'), null));
 t('manual huf invalid zero', () => assert.strictEqual(P.parseManualHuf('0'), null));
 t('manual huf invalid negative', () => assert.strictEqual(P.parseManualHuf('-12'), null));
+t('manual eur comma', () => assert.deepStrictEqual(P.parseManualEur('1,99'), { ok: true, value: 1.99 }));
+t('manual eur dot', () => assert.deepStrictEqual(P.parseManualEur('1.99'), { ok: true, value: 1.99 }));
+t('manual eur empty clears', () => assert.deepStrictEqual(P.parseManualEur(''), { ok: true, value: null }));
+t('manual eur suffix', () => assert.deepStrictEqual(P.parseManualEur('1,99 €'), { ok: true, value: 1.99 }));
+t('manual eur invalid', () => assert.strictEqual(P.parseManualEur('abc').ok, false));
+t('manual eur zero', () => assert.strictEqual(P.parseManualEur('0').ok, false));
+t('de compare cheaper', () => {
+  const c = P.deCompare(1.45, 1.99);
+  assert.strictEqual(c.kind, 'cheaper');
+  assert.strictEqual(c.diff, -0.54);
+  assert.strictEqual(c.pct, -27);
+});
+t('de compare dearer', () => {
+  const c = P.deCompare(2.29, 1.99);
+  assert.strictEqual(c.kind, 'dearer');
+  assert.strictEqual(c.diff, 0.3);
+  assert.strictEqual(c.pct, 15);
+});
+t('de compare same', () => assert.strictEqual(P.deCompare(1.99, 1.99).kind, 'same'));
+t('de compare missing', () => assert.strictEqual(P.deCompare(1.45, null), null));
+t('signed eur', () => assert.strictEqual(P.formatSignedEur(-0.54), '-0,54\u00a0€'));
+t('signed pct', () => assert.strictEqual(P.formatSignedPct(-27), '-27 %'));
 t('formatHuf', () => assert.strictEqual(P.formatHuf(1299), '1\u00a0299\u00a0Ft'));
 t('formatEur', () => assert.strictEqual(P.formatEur(3.3189), '3,32\u00a0€'));
 t('formatEur thousands', () => assert.strictEqual(P.formatEur(1234.5), '1.234,50\u00a0€'));
