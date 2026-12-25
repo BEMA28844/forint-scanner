@@ -85,6 +85,23 @@
     return best ? { value: best.value, raw: best.raw, explicit: best.explicit, unit: best.unit } : null;
   }
 
+  // Handeingabe auf der Verlaufsseite: ganze Forint, Komma oder Punkt, optional Tausendertrenner.
+  function parseManualHuf(input) {
+    let s = String(input ?? '').trim();
+    if (!s) return null;
+    s = s.replace(/\s*(ft|huf|forint)\s*$/i, '').trim();
+    s = s.replace(/[\u00a0\u202f\u2009 ']/g, '');
+    if (!s) return null;
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, '');
+    else s = s.replace(',', '.');
+    if (!/^\d+(\.\d+)?$/.test(s)) return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    const rounded = Math.round(n);
+    return rounded > 0 ? rounded : null;
+  }
+
   function formatHuf(n) {
     if (n == null || !Number.isFinite(n)) return '–';
     return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, NBSP) + NBSP + 'Ft';
@@ -145,5 +162,5 @@
     return { items: items.filter(i => i.huf > 0), discounts: items.filter(i => i.huf < 0), total, market: detectMarket(text) };
   }
 
-  return { findPrices, bestPrice, tokenToHuf, formatHuf, formatEur, normName, parseReceipt, detectMarket, normalizeOcr };
+  return { findPrices, bestPrice, tokenToHuf, parseManualHuf, formatHuf, formatEur, normName, parseReceipt, detectMarket, normalizeOcr };
 });

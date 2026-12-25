@@ -38,6 +38,35 @@ const DB = (() => {
     add: (rec) => tx('readwrite', s => s.add(rec)),
     addMany: (recs) => tx('readwrite', s => { recs.forEach(r => s.add(r)); }),
     del: (id) => tx('readwrite', s => s.delete(id)),
+    updatePrice: (id, huf, eurPerHuf) => open().then(db => new Promise((res, rej) => {
+      const names = ['scans'].concat(db.objectStoreNames.contains('receipts') ? ['receipts'] : []);
+      const t = db.transaction(names, 'readwrite');
+      const scanStore = t.objectStore('scans');
+      const req = scanStore.get(Number(id));
+      req.onsuccess = () => {
+        const scan = req.result;
+        if (!scan) return;
+        const oldHuf = scan.huf;
+        scan.huf = huf;
+        scan.eurPerHuf = eurPerHuf;
+        scanStore.put(scan);
+        if (!scan.receiptId || !db.objectStoreNames.contains('receipts')) return;
+        const recStore = t.objectStore('receipts');
+        const recReq = recStore.get(Number(scan.receiptId));
+        recReq.onsuccess = () => {
+          const rec = recReq.result;
+          if (!rec || !Array.isArray(rec.items)) return;
+          let idx = rec.items.findIndex(it => it && it.name === scan.name && Number(it.huf) === Number(oldHuf));
+          if (idx < 0) idx = rec.items.findIndex(it => it && it.name === scan.name);
+          if (idx < 0) return;
+          rec.items[idx] = { ...rec.items[idx], huf };
+          rec.total = rec.items.reduce((sum, it) => sum + (Number(it && it.huf) || 0), 0);
+          recStore.put(rec);
+        };
+      };
+      t.oncomplete = () => res();
+      t.onerror = () => rej(t.error);
+    })),
     clear: () => open().then(db => new Promise((res, rej) => {
       const names = ['scans'].concat(db.objectStoreNames.contains('receipts') ? ['receipts'] : []);
       const t = db.transaction(names, 'readwrite');

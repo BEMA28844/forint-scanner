@@ -3,11 +3,12 @@
 Statische Web-App ohne Backend. Alle Daten bleiben lokal (IndexedDB/localStorage).
 
 - `index.html`, `css/`, `js/app.js` (Logik), `js/parse.js` (Preis-/Bon-Parser), `js/hu-de.js` (Ungarisch→Deutsch, offline), `js/fuel.js` (Tankstellen/Preise), `js/db.js`
-- Kamera: der weiße Rahmen behält seine Größe und sitzt unten über der Bedienleiste. Darüber füllt die Übersetzung den restlichen Platz und scrollt. Der Text im Rahmen wird bereinigt (Akzente, Bindestriche, Rauschzeilen) und als Satz an MyMemory (`hu|de`) geschickt; ohne Antwort an die schlüssellose Google-Schnittstelle. Das Wörterbuch gilt offline oder als Fallback. Preise gehen nicht durch den Übersetzer.
+- Verlauf: gespeicherte Preise lassen sich auf der Karte ändern (Preis antippen oder „Ändern“). Der Euro-Betrag wird mit dem aktuellen Kurs neu berechnet.
+- Kamera: der weiße Rahmen behält seine Größe und sitzt unten über der Bedienleiste. Darüber füllt die Übersetzung den restlichen Platz bis knapp über den Rahmen und scrollt. Der Text im Rahmen wird bereinigt (Akzente, Bindestriche, Rauschzeilen) und als Satz an MyMemory (`hu|de`) geschickt; ohne Antwort an die schlüssellose Google-Schnittstelle. Das Wörterbuch gilt offline oder als Fallback. Preise gehen nicht durch den Übersetzer.
 - `vendor/leaflet/` Karte im Tanken-Tab (lokal, OSM-Kacheln)
 - `sw.js` Service Worker (offline, cache-first). **Bei jeder Änderung `VERSION` in sw.js erhöhen**, sonst sieht das iPhone die alte Version.
 - `vendor/tesseract/` Tesseract.js 5.1.1 + Sprachdaten eng/hun (lokal, ~13 MB, werden beim ersten Start gecacht)
-- Tests: `node test/parse.test.js`, `node test/hu-de.test.js`, `node test/crop.test.js`, `node test/fuel.test.js`
+- Tests: `node test/parse.test.js`, `node test/hu-de.test.js`, `node test/crop.test.js`, `node test/fuel.test.js`, `node test/receipt-delete.test.js`, `node test/setup.test.js`, `node test/fuel-start.test.js`
 
 Datenquellen (kostenlos, ohne Schlüssel): Frankfurter API (EZB-Referenzkurs), Fallback open.er-api.com,
 OpenStreetMap Overpass (Tankstellen, Märkte), Nominatim (Adresse und Ortssuche).

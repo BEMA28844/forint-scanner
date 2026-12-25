@@ -116,7 +116,7 @@ t('price OCR path is unchanged in the app', () => {
   const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
   const sw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
   assert.ok(app.includes("tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%'"));
-  assert.ok(sw.includes("const VERSION = 'forint-v1.5.2'"));
+  assert.ok(sw.includes("const VERSION = 'forint-v1.5.3'"));
   assert.ok(sw.includes("'js/crop.js'"));
   assert.ok(app.includes('ForintCrop.mapCoverCrop'));
   assert.ok(app.includes("('#scanFrame')"));

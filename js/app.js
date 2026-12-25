@@ -159,22 +159,92 @@
     inner.style.animationDuration = Math.max(20, items.length * 7) + 's';
   }
 
+  let editingId = null, editingDraft = '', editingFocus = false;
+  function previewEditEur(raw) {
+    const huf = P.parseManualHuf(raw);
+    return huf > 0 ? P.formatEur(hufToEur(huf)) : '–';
+  }
+  function historyMeta(s) {
+    const prev = lastFor(s.name, s.id) && state.scans.find(x => x.key === s.key && x.ts < s.ts);
+    const diff = prev ? s.huf - prev.huf : 0;
+    return `${esc(s.market || 'Markt unbekannt')} · ${esc(fmtDate(s.ts))}${s.src === 'receipt' ? ' · 🧾' : ''}${prev ? ` · vorher ${esc(P.formatHuf(prev.huf))} (${diff > 0 ? '+' : ''}${diff} Ft)` : ''}`;
+  }
   function renderHistory() {
     const q = P.normName($('#histSearch').value);
     const list = state.scans.filter(s => !q || P.normName(s.name + ' ' + s.market).includes(q));
+    if (editingId && !list.some(s => s.id === editingId)) { editingId = null; editingDraft = ''; }
+    const active = document.activeElement;
+    const keepCaret = !editingFocus && active && active.classList && active.classList.contains('hufEdit');
+    const caret = keepCaret ? active.selectionStart : null;
     $('#histList').innerHTML = list.length ? list.map(s => {
-      const prev = lastFor(s.name, s.id) && state.scans.find(x => x.key === s.key && x.ts < s.ts);
-      const diff = prev ? s.huf - prev.huf : 0;
-      return `<li><div class="t"><span>${esc(s.name)}</span><span>${esc(P.formatHuf(s.huf))} <span class="eur">${esc(P.formatEur(hufToEur(s.huf)))}</span></span></div>
-        <div class="m">${esc(s.market || 'Markt unbekannt')} · ${esc(fmtDate(s.ts))}${s.src === 'receipt' ? ' · 🧾' : ''}${prev ? ` · vorher ${esc(P.formatHuf(prev.huf))} (${diff > 0 ? '+' : ''}${diff} Ft)` : ''}</div>
-        <div class="acts"><button data-del="${s.id}">🗑 Löschen</button></div></li>`;
+      if (editingId === s.id) {
+        return `<li class="editing" data-id="${s.id}"><div class="t"><span>${esc(s.name)}</span><span class="eur editEurLive">${esc(previewEditEur(editingDraft))}</span></div>
+        <div class="m">${historyMeta(s)}</div>
+        <label class="editHufLabel">Preis (Ft)
+          <input class="hufEdit" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="${esc(editingDraft)}" aria-label="Preis in Forint">
+        </label>
+        <div class="acts"><button type="button" class="saveEdit" data-save="${s.id}">Speichern</button><button type="button" data-cancel="${s.id}">Abbrechen</button></div></li>`;
+      }
+      return `<li data-id="${s.id}"><div class="t"><span>${esc(s.name)}</span><button type="button" class="priceBtn" data-edit="${s.id}" aria-label="Preis von ${esc(s.name)} ändern">${esc(P.formatHuf(s.huf))} <span class="eur">${esc(P.formatEur(hufToEur(s.huf)))}</span></button></div>
+        <div class="m">${historyMeta(s)}</div>
+        <div class="acts"><button type="button" data-edit="${s.id}">✏️ Ändern</button><button type="button" data-del="${s.id}">🗑 Löschen</button></div></li>`;
     }).join('') : '<li class="small">Keine Einträge.</li>';
+    if (editingFocus || keepCaret) {
+      const input = $('#histList .hufEdit');
+      const selectAll = editingFocus;
+      editingFocus = false;
+      if (input) {
+        input.focus();
+        if (selectAll) input.select();
+        else if (caret != null) input.setSelectionRange(caret, caret);
+        if (selectAll) input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }
+  }
+  function startEdit(id) {
+    const s = state.scans.find(x => x.id === Number(id));
+    if (!s) return;
+    editingId = s.id;
+    editingDraft = String(s.huf);
+    editingFocus = true;
+    renderHistory();
+  }
+  function cancelEdit() {
+    editingId = null;
+    editingDraft = '';
+    renderHistory();
+  }
+  async function saveEdit(id) {
+    const huf = P.parseManualHuf(editingDraft);
+    if (!(huf > 0)) { toast('Kein gültiger Preis'); const input = $('#histList .hufEdit'); if (input) input.focus(); return; }
+    await DB.updatePrice(Number(id), huf, state.eurPerHuf);
+    editingId = null;
+    editingDraft = '';
+    await loadScans();
+    await renderReceiptList();
+    toast(`Preis geändert: ${P.formatHuf(huf)}`);
   }
   $('#histSearch').addEventListener('input', renderHistory);
   $('#histList').addEventListener('click', async (e) => {
-    const id = e.target.dataset.del; if (!id) return;
+    const btn = e.target.closest('button'); if (!btn) return;
+    if (btn.dataset.edit) { startEdit(btn.dataset.edit); return; }
+    if (btn.dataset.cancel) { cancelEdit(); return; }
+    if (btn.dataset.save) { await saveEdit(btn.dataset.save); return; }
+    const id = btn.dataset.del; if (!id) return;
     if (!confirm('Eintrag löschen?')) return;
+    if (editingId === Number(id)) { editingId = null; editingDraft = ''; }
     await DB.del(Number(id)); await loadScans();
+  });
+  $('#histList').addEventListener('input', (e) => {
+    if (!e.target.classList.contains('hufEdit')) return;
+    editingDraft = e.target.value;
+    const eur = $('#histList .editEurLive');
+    if (eur) eur.textContent = previewEditEur(editingDraft);
+  });
+  $('#histList').addEventListener('keydown', (e) => {
+    if (!e.target.classList.contains('hufEdit')) return;
+    if (e.key === 'Enter') { e.preventDefault(); saveEdit(editingId); }
+    if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
   });
   $('#btnExport').addEventListener('click', () => {
     const rows = [['Datum', 'Artikel', 'Preis HUF', 'Preis EUR', 'Markt', 'Quelle']]
@@ -492,6 +562,7 @@
     const last = matched && Date.now() - matchedAt < 8000 ? matched : null;
     $('#ovLast').classList.toggle('hidden', !last);
     if (last) { $('#ovLast').textContent = `${last.name} · ${lastText(last)}`; ov.classList.remove('hidden'); }
+    $('#camWrap').classList.toggle('priceShown', !ov.classList.contains('hidden'));
     renderTrPanel();
   }
 
