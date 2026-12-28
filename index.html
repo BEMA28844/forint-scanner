@@ -156,11 +156,11 @@
     <label>Markt <input id="svMarket" list="marketList" placeholder="wird per Standort ermittelt"></label>
     <div class="savePhoto">
       <div class="small">Foto (optional)</div>
-      <button type="button" id="svPhotoPreview" class="savePhotoPreview empty" aria-label="Foto zum Artikel">Kein Foto</button>
-      <div class="savePhotoActs">
-        <button type="button" id="svPhotoCam" class="secondary">📷 Aufnehmen</button>
-        <button type="button" id="svPhotoLib" class="secondary">🖼 Mediathek</button>
-      </div>
+      <label id="svPhotoPreview" class="savePhotoPreview empty" aria-label="Produktfoto aufnehmen">
+        <span id="svPhotoFace" class="photoFace"><svg class="camIcon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 4.5 7.8 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.8L15 4.5H9zm3 13.2A4.2 4.2 0 1 1 16.2 13.5 4.2 4.2 0 0 1 12 17.7zm0-1.8A2.4 2.4 0 1 0 9.6 13.5 2.4 2.4 0 0 0 12 15.9z"/></svg></span>
+        <input id="svPhotoCamHit" type="file" accept="image/*" capture="environment">
+      </label>
+      <button type="button" id="svPhotoLib" class="savePhotoLib">Aus Mediathek</button>
       <button type="button" id="svPhotoClear" class="secondary hidden">Foto entfernen</button>
     </div>
     <div class="dlgActions">
@@ -215,30 +215,19 @@
   </div>
 </dialog>
 
-<div id="photoSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="photoSheetTitle">
-  <div class="sheetCard">
-    <h3 id="photoSheetTitle">Produktfoto</h3>
-    <p id="photoSheetName" class="small"></p>
-    <button type="button" id="photoSheetView" class="secondary hidden">Foto ansehen</button>
-    <button type="button" id="photoSheetCam" class="primary">📷 Foto aufnehmen</button>
-    <button type="button" id="photoSheetLib" class="secondary">🖼 Foto aus Mediathek</button>
-    <button type="button" id="photoSheetDelete" class="danger hidden">Foto löschen</button>
-    <button type="button" id="photoSheetCancel" class="secondary">Abbrechen</button>
-  </div>
-</div>
-
 <dialog id="photoViewDlg">
   <h3 id="photoViewTitle">Produktfoto</h3>
   <img id="photoViewImg" alt="Produktfoto">
   <div class="dlgActions photoViewActs">
-    <button type="button" id="photoViewReplace" class="secondary">Ersetzen</button>
+    <button type="button" id="photoViewReplace" class="secondary">Neu aufnehmen</button>
+    <button type="button" id="photoViewLib" class="secondary">Aus Mediathek</button>
     <button type="button" id="photoViewDelete" class="danger">Foto löschen</button>
     <button type="button" id="photoViewClose" class="primary">Schließen</button>
   </div>
 </dialog>
 
-<input id="photoCam" type="file" accept="image/*" capture="environment" hidden>
-<input id="photoLib" type="file" accept="image/*" hidden>
+<input id="photoCam" class="fileHidden" type="file" accept="image/*" capture="environment">
+<input id="photoLib" class="fileHidden" type="file" accept="image/*">
 
 <div id="toast" class="hidden"></div>
 

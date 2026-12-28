@@ -29,6 +29,7 @@
   }
 
   // ---------------- Wechselkurs ----------------
+  const CAM_ICON = '<svg class="camIcon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 4.5 7.8 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.8L15 4.5H9zm3 13.2A4.2 4.2 0 1 1 16.2 13.5 4.2 4.2 0 0 1 12 17.7zm0-1.8A2.4 2.4 0 1 0 9.6 13.5 2.4 2.4 0 0 0 12 15.9z"/></svg>';
   const state = { eurPerHuf: null, rateInfo: null, scans: [], paused: false, pos: null, market: '', photoIds: new Set() };
   const thumbUrls = new Map();
   let photoTarget = null; // { kind: 'scan'|'save', id }
@@ -167,11 +168,15 @@
     if (!btn) return;
     if (pendingSavePhoto && pendingSavePreviewUrl) {
       btn.classList.remove('empty');
-      btn.innerHTML = `<img src="${pendingSavePreviewUrl}" alt="Gewähltes Produktfoto">`;
+      const face = $('#svPhotoFace');
+      if (face) face.innerHTML = `<img src="${pendingSavePreviewUrl}" alt="Gewähltes Produktfoto">`;
+      else btn.innerHTML = `<img src="${pendingSavePreviewUrl}" alt="Gewähltes Produktfoto">`;
       if (clear) clear.classList.remove('hidden');
     } else {
       btn.classList.add('empty');
-      btn.textContent = 'Kein Foto';
+      const face = $('#svPhotoFace');
+      if (face) face.innerHTML = CAM_ICON;
+      else btn.innerHTML = CAM_ICON;
       if (clear) clear.classList.add('hidden');
     }
   }
@@ -237,7 +242,7 @@
     $('#histList').innerHTML = list.length ? list.map(s => {
       const photoBtn = hasPhoto(s.id)
         ? `<button type="button" class="histPhoto" data-photo="${s.id}" aria-label="Foto von ${esc(s.name)} ansehen"><img alt=""></button>`
-        : `<button type="button" class="histPhoto empty" data-photo="${s.id}" aria-label="Foto zu ${esc(s.name)} hinzufügen">Foto</button>`;
+        : `<label class="histPhoto empty" aria-label="Kamera für ${esc(s.name)} öffnen">${CAM_ICON}<input class="photoCamHit" type="file" accept="image/*" capture="environment" data-scan="${s.id}"></label>`;
       if (editingId === s.id) {
         return `<li class="editing histItem" data-id="${s.id}">${photoBtn}<div class="histBody"><div class="t"><span>${esc(s.name)}</span><span class="eur editEurLive">${esc(previewEditEur(editingDraft))}</span></div>
         <div class="m">${historyMeta(s)}</div>
@@ -254,7 +259,7 @@
       return `<li class="histItem" data-id="${s.id}">${photoBtn}<div class="histBody"><div class="t"><span>${esc(s.name)}</span><button type="button" class="priceBtn" data-edit="${s.id}" aria-label="Preis von ${esc(s.name)} ändern">${esc(P.formatHuf(s.huf))} <span class="eur">${esc(P.formatEur(hufToEur(s.huf)))}</span></button></div>
         <div class="m">${historyMeta(s)}</div>
         ${deCompareHtml(s)}
-        <div class="acts"><button type="button" data-edit="${s.id}">✏️ Ändern</button><button type="button" data-photo="${s.id}">📷 Foto</button><button type="button" data-del="${s.id}">🗑 Löschen</button></div></div></li>`;
+        <div class="acts"><button type="button" data-edit="${s.id}">✏️ Ändern</button><button type="button" data-del="${s.id}">🗑 Löschen</button></div></div></li>`;
     }).join('') : '<li class="small">Keine Einträge.</li>';
     hydrateHistoryPhotos();
     if (editingFocus || keepCaret) {
@@ -303,7 +308,7 @@
     if (btn.dataset.edit) { startEdit(btn.dataset.edit); return; }
     if (btn.dataset.cancel) { cancelEdit(); return; }
     if (btn.dataset.save) { await saveEdit(btn.dataset.save); return; }
-    if (btn.dataset.photo) { openPhotoForScan(Number(btn.dataset.photo), btn.classList.contains('histPhoto') && hasPhoto(btn.dataset.photo)); return; }
+    if (btn.dataset.photo && btn.classList.contains('histPhoto')) { openPhotoViewer(Number(btn.dataset.photo)); return; }
     const id = btn.dataset.del; if (!id) return;
     const decision = Photos.deleteProductDecision(confirm(Photos.confirmProductDeleteText(hasPhoto(id))));
     if (!decision.deleteProduct) return;
@@ -311,6 +316,12 @@
     forgetThumb(id);
     await DB.del(Number(id)); await loadScans();
     toast('Artikel gelöscht');
+  });
+  $('#histList').addEventListener('change', (e) => {
+    const input = e.target;
+    if (!input.classList || !input.classList.contains('photoCamHit')) return;
+    photoTarget = { kind: 'scan', id: Number(input.dataset.scan) };
+    applyPickedPhoto(input.files && input.files[0]);
   });
   $('#histList').addEventListener('input', (e) => {
     if (e.target.classList.contains('hufEdit')) {
@@ -682,26 +693,6 @@
     }
   }
   function scanById(id) { return state.scans.find(s => s.id === Number(id)) || null; }
-  function closePhotoSheet() {
-    const sheet = $('#photoSheet');
-    if (sheet) sheet.classList.add('hidden');
-  }
-  function openPhotoSheet(target, name, withPhoto) {
-    photoTarget = target;
-    $('#photoSheetTitle').textContent = withPhoto ? 'Produktfoto' : 'Foto hinzufügen';
-    $('#photoSheetName').textContent = name || '';
-    $('#photoSheetView').classList.toggle('hidden', !withPhoto);
-    $('#photoSheetDelete').classList.toggle('hidden', !withPhoto);
-    $('#photoSheetCam').textContent = withPhoto ? '📷 Foto ersetzen (Kamera)' : '📷 Foto aufnehmen';
-    $('#photoSheetLib').textContent = withPhoto ? '🖼 Foto ersetzen (Mediathek)' : '🖼 Foto aus Mediathek';
-    $('#photoSheet').classList.remove('hidden');
-  }
-  function openPhotoForScan(id, viewIfPresent) {
-    const s = scanById(id);
-    if (!s) return;
-    if (viewIfPresent && hasPhoto(id)) { openPhotoViewer(id); return; }
-    openPhotoSheet({ kind: 'scan', id: s.id }, s.name, hasPhoto(s.id));
-  }
   async function openPhotoViewer(id) {
     const rec = await DB.getPhoto(id);
     if (!rec || !rec.blob) { toast('Kein Foto gespeichert'); return; }
@@ -714,7 +705,6 @@
     img.src = url;
     img.alt = s ? ('Foto von ' + s.name) : 'Produktfoto';
     $('#photoViewTitle').textContent = s ? s.name : 'Produktfoto';
-    closePhotoSheet();
     $('#photoViewDlg').showModal();
   }
   function closePhotoViewer() {
@@ -754,7 +744,6 @@
         return;
       }
       await storePreparedPhoto(photoTarget.id, prepared);
-      closePhotoSheet();
       closePhotoViewer();
       renderHistory();
       toast('Foto gespeichert');
@@ -770,21 +759,10 @@
     forgetThumb(id);
     await DB.deletePhoto(id);
     state.photoIds.delete(Number(id));
-    closePhotoSheet();
     closePhotoViewer();
     renderHistory();
     toast('Foto gelöscht');
   }
-  $('#photoSheetCancel').addEventListener('click', closePhotoSheet);
-  $('#photoSheet').addEventListener('click', (e) => { if (e.target.id === 'photoSheet') closePhotoSheet(); });
-  $('#photoSheetCam').addEventListener('click', () => pickPhoto('cam'));
-  $('#photoSheetLib').addEventListener('click', () => pickPhoto('lib'));
-  $('#photoSheetView').addEventListener('click', () => {
-    if (photoTarget && photoTarget.kind === 'scan') openPhotoViewer(photoTarget.id);
-  });
-  $('#photoSheetDelete').addEventListener('click', () => {
-    if (photoTarget && photoTarget.kind === 'scan') deletePhotoOnly(photoTarget.id);
-  });
   $('#photoViewClose').addEventListener('click', closePhotoViewer);
   $('#photoViewDlg').addEventListener('close', () => {
     const img = $('#photoViewImg');
@@ -793,9 +771,16 @@
   });
   $('#photoViewReplace').addEventListener('click', () => {
     const id = viewingPhotoId;
-    const s = scanById(id);
+    if (!id) return;
+    photoTarget = { kind: 'scan', id };
     closePhotoViewer();
-    if (s) openPhotoSheet({ kind: 'scan', id: s.id }, s.name, true);
+    pickPhoto('cam');
+  });
+  $('#photoViewLib').addEventListener('click', () => {
+    const id = viewingPhotoId;
+    if (!id) return;
+    photoTarget = { kind: 'scan', id };
+    pickPhoto('lib');
   });
   $('#photoViewDelete').addEventListener('click', () => {
     if (viewingPhotoId) deletePhotoOnly(viewingPhotoId);
@@ -836,17 +821,16 @@
   ['input', 'change'].forEach(ev => { $('#svName').addEventListener(ev, updSaveDlg); $('#svHuf').addEventListener(ev, updSaveDlg); });
   $('#btnSave').addEventListener('click', () => openSave(shown && Date.now() - shownAt < 15000 ? shown : (shown || '')));
   $('#btnManual').addEventListener('click', () => openSave(''));
-  $('#svPhotoCam').addEventListener('click', () => {
+  $('#svPhotoCamHit').addEventListener('click', () => {
     photoTarget = { kind: 'save' };
     savePhotoPick = true;
-    pickPhoto('cam');
+  });
+  $('#svPhotoCamHit').addEventListener('change', (e) => {
+    photoTarget = { kind: 'save' };
+    savePhotoPick = true;
+    applyPickedPhoto(e.target.files && e.target.files[0]);
   });
   $('#svPhotoLib').addEventListener('click', () => {
-    photoTarget = { kind: 'save' };
-    savePhotoPick = true;
-    pickPhoto('lib');
-  });
-  $('#svPhotoPreview').addEventListener('click', () => {
     photoTarget = { kind: 'save' };
     savePhotoPick = true;
     pickPhoto('lib');

@@ -51,15 +51,20 @@ t('app stores photos in IndexedDB and offers camera plus library', () => {
   assert.ok(html.includes('id="photoCam"'));
   assert.ok(html.includes('capture="environment"'));
   assert.ok(html.includes('id="photoLib"'));
-  assert.ok(html.includes('Foto aus Mediathek'));
+  assert.ok(html.includes('Aus Mediathek'));
   assert.ok(html.includes('js/photos.js'));
+  assert.ok(html.includes('camIcon'));
+  assert.ok(html.includes('id="svPhotoCamHit"'));
+  assert.ok(app.includes('photoCamHit'));
+  assert.ok(app.includes('capture="environment"'));
+  assert.ok(!app.includes('📷 Foto'));
   assert.ok(app.includes('Photos.preparePhoto'));
   assert.ok(app.includes('deletePhotoOnly'));
   assert.ok(!app.includes('localStorage.setItem(\'fs.photo'));
 });
 
 t('service worker caches photos.js and bumps the version', () => {
-  assert.ok(sw.includes("const VERSION = 'forint-v1.6.0'"));
+  assert.ok(sw.includes("const VERSION = 'forint-v1.6.1'"));
   assert.ok(sw.includes('js/photos.js'));
 });
 
