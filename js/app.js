@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const P = window.ForintParse;
+  const Photos = window.ForintPhotos;
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const LS = {
@@ -28,7 +29,14 @@
   }
 
   // ---------------- Wechselkurs ----------------
-  const state = { eurPerHuf: null, rateInfo: null, scans: [], paused: false, pos: null, market: '' };
+  const state = { eurPerHuf: null, rateInfo: null, scans: [], paused: false, pos: null, market: '', photoIds: new Set() };
+  const thumbUrls = new Map();
+  let photoTarget = null; // { kind: 'scan'|'save', id }
+  let pendingSavePhoto = null;
+  let pendingSavePreviewUrl = '';
+  let savePhotoPick = false;
+  let viewingPhotoId = null;
+  let histPhotoGen = 0;
 
   function hufToEur(huf) { return state.eurPerHuf ? huf * state.eurPerHuf : null; }
 
@@ -133,7 +141,39 @@
   // ---------------- Daten ----------------
   async function loadScans() {
     state.scans = await DB.all();
+    const ids = await DB.photoScanIds();
+    state.photoIds = new Set(ids);
+    pruneThumbUrls();
     renderTicker(); renderHistory(); updateDatalists();
+  }
+  function hasPhoto(id) { return state.photoIds.has(Number(id)); }
+  function pruneThumbUrls() {
+    for (const [id, url] of thumbUrls) {
+      if (!state.photoIds.has(id)) { URL.revokeObjectURL(url); thumbUrls.delete(id); }
+    }
+  }
+  function forgetThumb(id) {
+    const url = thumbUrls.get(Number(id));
+    if (url) { URL.revokeObjectURL(url); thumbUrls.delete(Number(id)); }
+  }
+  function clearPendingSavePhoto() {
+    pendingSavePhoto = null;
+    if (pendingSavePreviewUrl) { URL.revokeObjectURL(pendingSavePreviewUrl); pendingSavePreviewUrl = ''; }
+    renderSavePhotoPreview();
+  }
+  function renderSavePhotoPreview() {
+    const btn = $('#svPhotoPreview');
+    const clear = $('#svPhotoClear');
+    if (!btn) return;
+    if (pendingSavePhoto && pendingSavePreviewUrl) {
+      btn.classList.remove('empty');
+      btn.innerHTML = `<img src="${pendingSavePreviewUrl}" alt="Gewähltes Produktfoto">`;
+      if (clear) clear.classList.remove('hidden');
+    } else {
+      btn.classList.add('empty');
+      btn.textContent = 'Kein Foto';
+      if (clear) clear.classList.add('hidden');
+    }
   }
   function lastFor(name, excludeId) {
     const k = P.normName(name); if (!k) return null;
@@ -195,8 +235,11 @@
     const keepCaret = !editingFocus && !!editingField;
     const caret = keepCaret ? active.selectionStart : null;
     $('#histList').innerHTML = list.length ? list.map(s => {
+      const photoBtn = hasPhoto(s.id)
+        ? `<button type="button" class="histPhoto" data-photo="${s.id}" aria-label="Foto von ${esc(s.name)} ansehen"><img alt=""></button>`
+        : `<button type="button" class="histPhoto empty" data-photo="${s.id}" aria-label="Foto zu ${esc(s.name)} hinzufügen">Foto</button>`;
       if (editingId === s.id) {
-        return `<li class="editing" data-id="${s.id}"><div class="t"><span>${esc(s.name)}</span><span class="eur editEurLive">${esc(previewEditEur(editingDraft))}</span></div>
+        return `<li class="editing histItem" data-id="${s.id}">${photoBtn}<div class="histBody"><div class="t"><span>${esc(s.name)}</span><span class="eur editEurLive">${esc(previewEditEur(editingDraft))}</span></div>
         <div class="m">${historyMeta(s)}</div>
         <div class="row editPrices">
           <label>Preis (Ft)
@@ -206,13 +249,14 @@
             <input class="deEurEdit" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="optional, z. B. 1,99" value="${esc(editingDeDraft)}" aria-label="DE-Vergleichspreis in Euro">
           </label>
         </div>
-        <div class="acts"><button type="button" class="saveEdit" data-save="${s.id}">Speichern</button><button type="button" data-cancel="${s.id}">Abbrechen</button></div></li>`;
+        <div class="acts"><button type="button" class="saveEdit" data-save="${s.id}">Speichern</button><button type="button" data-cancel="${s.id}">Abbrechen</button></div></div></li>`;
       }
-      return `<li data-id="${s.id}"><div class="t"><span>${esc(s.name)}</span><button type="button" class="priceBtn" data-edit="${s.id}" aria-label="Preis von ${esc(s.name)} ändern">${esc(P.formatHuf(s.huf))} <span class="eur">${esc(P.formatEur(hufToEur(s.huf)))}</span></button></div>
+      return `<li class="histItem" data-id="${s.id}">${photoBtn}<div class="histBody"><div class="t"><span>${esc(s.name)}</span><button type="button" class="priceBtn" data-edit="${s.id}" aria-label="Preis von ${esc(s.name)} ändern">${esc(P.formatHuf(s.huf))} <span class="eur">${esc(P.formatEur(hufToEur(s.huf)))}</span></button></div>
         <div class="m">${historyMeta(s)}</div>
         ${deCompareHtml(s)}
-        <div class="acts"><button type="button" data-edit="${s.id}">✏️ Ändern</button><button type="button" data-del="${s.id}">🗑 Löschen</button></div></li>`;
+        <div class="acts"><button type="button" data-edit="${s.id}">✏️ Ändern</button><button type="button" data-photo="${s.id}">📷 Foto</button><button type="button" data-del="${s.id}">🗑 Löschen</button></div></div></li>`;
     }).join('') : '<li class="small">Keine Einträge.</li>';
+    hydrateHistoryPhotos();
     if (editingFocus || keepCaret) {
       const input = $('#histList ' + (keepCaret ? editingField : '.hufEdit'));
       const selectAll = editingFocus;
@@ -259,10 +303,14 @@
     if (btn.dataset.edit) { startEdit(btn.dataset.edit); return; }
     if (btn.dataset.cancel) { cancelEdit(); return; }
     if (btn.dataset.save) { await saveEdit(btn.dataset.save); return; }
+    if (btn.dataset.photo) { openPhotoForScan(Number(btn.dataset.photo), btn.classList.contains('histPhoto') && hasPhoto(btn.dataset.photo)); return; }
     const id = btn.dataset.del; if (!id) return;
-    if (!confirm('Eintrag löschen?')) return;
+    const decision = Photos.deleteProductDecision(confirm(Photos.confirmProductDeleteText(hasPhoto(id))));
+    if (!decision.deleteProduct) return;
     if (editingId === Number(id)) { editingId = null; editingDraft = ''; editingDeDraft = ''; }
+    forgetThumb(id);
     await DB.del(Number(id)); await loadScans();
+    toast('Artikel gelöscht');
   });
   $('#histList').addEventListener('input', (e) => {
     if (e.target.classList.contains('hufEdit')) {
@@ -614,6 +662,147 @@
     else if (LS.get('camOk', false) && $('#view-camera').classList.contains('active') && !stream) startCamera();
   });
 
+  // ---------------- Produktfotos ----------------
+  async function hydrateHistoryPhotos() {
+    const gen = ++histPhotoGen;
+    const nodes = [...$('#histList').querySelectorAll('button.histPhoto[data-photo]')];
+    for (const btn of nodes) {
+      const id = Number(btn.dataset.photo);
+      if (!hasPhoto(id)) continue;
+      let url = thumbUrls.get(id);
+      if (!url) {
+        const rec = await DB.getPhoto(id);
+        if (gen !== histPhotoGen) return;
+        if (!rec || !rec.thumb) continue;
+        url = URL.createObjectURL(rec.thumb);
+        thumbUrls.set(id, url);
+      }
+      const img = btn.querySelector('img');
+      if (img && img.src !== url) img.src = url;
+    }
+  }
+  function scanById(id) { return state.scans.find(s => s.id === Number(id)) || null; }
+  function closePhotoSheet() {
+    const sheet = $('#photoSheet');
+    if (sheet) sheet.classList.add('hidden');
+  }
+  function openPhotoSheet(target, name, withPhoto) {
+    photoTarget = target;
+    $('#photoSheetTitle').textContent = withPhoto ? 'Produktfoto' : 'Foto hinzufügen';
+    $('#photoSheetName').textContent = name || '';
+    $('#photoSheetView').classList.toggle('hidden', !withPhoto);
+    $('#photoSheetDelete').classList.toggle('hidden', !withPhoto);
+    $('#photoSheetCam').textContent = withPhoto ? '📷 Foto ersetzen (Kamera)' : '📷 Foto aufnehmen';
+    $('#photoSheetLib').textContent = withPhoto ? '🖼 Foto ersetzen (Mediathek)' : '🖼 Foto aus Mediathek';
+    $('#photoSheet').classList.remove('hidden');
+  }
+  function openPhotoForScan(id, viewIfPresent) {
+    const s = scanById(id);
+    if (!s) return;
+    if (viewIfPresent && hasPhoto(id)) { openPhotoViewer(id); return; }
+    openPhotoSheet({ kind: 'scan', id: s.id }, s.name, hasPhoto(s.id));
+  }
+  async function openPhotoViewer(id) {
+    const rec = await DB.getPhoto(id);
+    if (!rec || !rec.blob) { toast('Kein Foto gespeichert'); return; }
+    const s = scanById(id);
+    viewingPhotoId = Number(id);
+    const img = $('#photoViewImg');
+    if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+    const url = URL.createObjectURL(rec.blob);
+    img.dataset.url = url;
+    img.src = url;
+    img.alt = s ? ('Foto von ' + s.name) : 'Produktfoto';
+    $('#photoViewTitle').textContent = s ? s.name : 'Produktfoto';
+    closePhotoSheet();
+    $('#photoViewDlg').showModal();
+  }
+  function closePhotoViewer() {
+    const dlgEl = $('#photoViewDlg');
+    const img = $('#photoViewImg');
+    if (img.dataset.url) { URL.revokeObjectURL(img.dataset.url); img.dataset.url = ''; }
+    img.removeAttribute('src');
+    viewingPhotoId = null;
+    if (dlgEl.open) dlgEl.close();
+  }
+  function pickPhoto(source) {
+    const input = source === 'cam' ? $('#photoCam') : $('#photoLib');
+    if (!input) return;
+    input.value = '';
+    input.click();
+  }
+  async function storePreparedPhoto(scanId, prepared) {
+    forgetThumb(scanId);
+    await DB.putPhoto(scanId, prepared);
+    state.photoIds.add(Number(scanId));
+    const thumbUrl = URL.createObjectURL(prepared.thumb);
+    thumbUrls.set(Number(scanId), thumbUrl);
+  }
+  async function applyPickedPhoto(file) {
+    if (!file || !photoTarget) return;
+    toast('Foto wird vorbereitet…', 1800);
+    try {
+      const prepared = await Photos.preparePhoto(file);
+      if (photoTarget.kind === 'save') {
+        pendingSavePhoto = prepared;
+        if (pendingSavePreviewUrl) URL.revokeObjectURL(pendingSavePreviewUrl);
+        pendingSavePreviewUrl = URL.createObjectURL(prepared.thumb);
+        renderSavePhotoPreview();
+        if (savePhotoPick && !$('#saveDlg').open) $('#saveDlg').showModal();
+        savePhotoPick = false;
+        toast('Foto bereit zum Speichern');
+        return;
+      }
+      await storePreparedPhoto(photoTarget.id, prepared);
+      closePhotoSheet();
+      closePhotoViewer();
+      renderHistory();
+      toast('Foto gespeichert');
+    } catch (e) {
+      savePhotoPick = false;
+      if (photoTarget && photoTarget.kind === 'save' && !$('#saveDlg').open) $('#saveDlg').showModal();
+      toast(e.message || 'Foto konnte nicht gelesen werden');
+    }
+  }
+  async function deletePhotoOnly(id) {
+    const decision = Photos.deletePhotoDecision(confirm(Photos.confirmPhotoDeleteText()));
+    if (!decision.deletePhoto) return;
+    forgetThumb(id);
+    await DB.deletePhoto(id);
+    state.photoIds.delete(Number(id));
+    closePhotoSheet();
+    closePhotoViewer();
+    renderHistory();
+    toast('Foto gelöscht');
+  }
+  $('#photoSheetCancel').addEventListener('click', closePhotoSheet);
+  $('#photoSheet').addEventListener('click', (e) => { if (e.target.id === 'photoSheet') closePhotoSheet(); });
+  $('#photoSheetCam').addEventListener('click', () => pickPhoto('cam'));
+  $('#photoSheetLib').addEventListener('click', () => pickPhoto('lib'));
+  $('#photoSheetView').addEventListener('click', () => {
+    if (photoTarget && photoTarget.kind === 'scan') openPhotoViewer(photoTarget.id);
+  });
+  $('#photoSheetDelete').addEventListener('click', () => {
+    if (photoTarget && photoTarget.kind === 'scan') deletePhotoOnly(photoTarget.id);
+  });
+  $('#photoViewClose').addEventListener('click', closePhotoViewer);
+  $('#photoViewDlg').addEventListener('close', () => {
+    const img = $('#photoViewImg');
+    if (img.dataset.url) { URL.revokeObjectURL(img.dataset.url); img.dataset.url = ''; }
+    viewingPhotoId = null;
+  });
+  $('#photoViewReplace').addEventListener('click', () => {
+    const id = viewingPhotoId;
+    const s = scanById(id);
+    closePhotoViewer();
+    if (s) openPhotoSheet({ kind: 'scan', id: s.id }, s.name, true);
+  });
+  $('#photoViewDelete').addEventListener('click', () => {
+    if (viewingPhotoId) deletePhotoOnly(viewingPhotoId);
+  });
+  $('#photoCam').addEventListener('change', (e) => applyPickedPhoto(e.target.files && e.target.files[0]));
+  $('#photoLib').addEventListener('change', (e) => applyPickedPhoto(e.target.files && e.target.files[0]));
+
   // ---------------- Speichern-Dialog ----------------
   const dlg = $('#saveDlg');
   function updSaveDlg() {
@@ -638,6 +827,7 @@
     }
     $('#svMarket').value = LS.get('fixedMarket', '') || state.market || '';
     if ($('#svDeEur')) $('#svDeEur').value = '';
+    if (!savePhotoPick) clearPendingSavePhoto();
     updSaveDlg();
     dlg.showModal();
     if (!$('#svMarket').value) detectMarket().then(m => { if (!$('#svMarket').value) $('#svMarket').value = m; });
@@ -646,8 +836,25 @@
   ['input', 'change'].forEach(ev => { $('#svName').addEventListener(ev, updSaveDlg); $('#svHuf').addEventListener(ev, updSaveDlg); });
   $('#btnSave').addEventListener('click', () => openSave(shown && Date.now() - shownAt < 15000 ? shown : (shown || '')));
   $('#btnManual').addEventListener('click', () => openSave(''));
+  $('#svPhotoCam').addEventListener('click', () => {
+    photoTarget = { kind: 'save' };
+    savePhotoPick = true;
+    pickPhoto('cam');
+  });
+  $('#svPhotoLib').addEventListener('click', () => {
+    photoTarget = { kind: 'save' };
+    savePhotoPick = true;
+    pickPhoto('lib');
+  });
+  $('#svPhotoPreview').addEventListener('click', () => {
+    photoTarget = { kind: 'save' };
+    savePhotoPick = true;
+    pickPhoto('lib');
+  });
+  $('#svPhotoClear').addEventListener('click', () => clearPendingSavePhoto());
   dlg.addEventListener('close', async () => {
-    if (dlg.returnValue !== 'ok') return;
+    if (savePhotoPick && dlg.returnValue !== 'ok') return;
+    if (dlg.returnValue !== 'ok') { clearPendingSavePhoto(); return; }
     const huf = parseInt($('#svHuf').value, 10);
     const name = $('#svName').value.trim() || 'Artikel';
     if (!(huf > 0)) { toast('Kein gültiger Preis'); return; }
@@ -656,9 +863,12 @@
     const market = $('#svMarket').value.trim();
     const rec = { name, key: P.normName(name), huf, eurPerHuf: state.eurPerHuf, market, ts: Date.now(), lat: state.pos?.lat, lon: state.pos?.lon, src: 'camera' };
     if (de.value > 0) rec.deEur = de.value;
-    await DB.add(rec);
+    const id = await DB.add(rec);
+    if (pendingSavePhoto && id) await storePreparedPhoto(id, pendingSavePhoto);
+    const hadPhoto = !!pendingSavePhoto;
+    clearPendingSavePhoto();
     await loadScans();
-    toast(`Gespeichert: ${name} ${P.formatHuf(huf)}`);
+    toast(hadPhoto ? `Gespeichert mit Foto: ${name}` : `Gespeichert: ${name} ${P.formatHuf(huf)}`);
   });
 
   // ---------------- Tankstellen ----------------
@@ -1426,7 +1636,9 @@
     }
   });
   $('#btnWipe').addEventListener('click', async () => {
-    if (!confirm('Wirklich den gesamten Preisverlauf löschen?')) return;
+    if (!confirm('Wirklich den gesamten Preisverlauf inklusive Fotos löschen?')) return;
+    thumbUrls.forEach(url => URL.revokeObjectURL(url));
+    thumbUrls.clear();
     await DB.clear(); await loadScans(); setDlg.close(); toast('Verlauf gelöscht');
   });
 
@@ -1481,5 +1693,5 @@
   loadRate();
   loadScans();
   if (LS.get('camOk', false)) startCamera();
-  window.__app = { state, P };
+  window.__app = { state, P, Photos, DB };
 })();

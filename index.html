@@ -154,6 +154,15 @@
     </div>
     <label>DE-Vergleichspreis (€) <input id="svDeEur" type="text" inputmode="decimal" placeholder="optional, z. B. 1,99" autocomplete="off"></label>
     <label>Markt <input id="svMarket" list="marketList" placeholder="wird per Standort ermittelt"></label>
+    <div class="savePhoto">
+      <div class="small">Foto (optional)</div>
+      <button type="button" id="svPhotoPreview" class="savePhotoPreview empty" aria-label="Foto zum Artikel">Kein Foto</button>
+      <div class="savePhotoActs">
+        <button type="button" id="svPhotoCam" class="secondary">📷 Aufnehmen</button>
+        <button type="button" id="svPhotoLib" class="secondary">🖼 Mediathek</button>
+      </div>
+      <button type="button" id="svPhotoClear" class="secondary hidden">Foto entfernen</button>
+    </div>
     <div class="dlgActions">
       <button value="cancel" class="secondary" formnovalidate>Abbrechen</button>
       <button id="svOk" value="ok" class="primary">Speichern</button>
@@ -206,12 +215,38 @@
   </div>
 </dialog>
 
+<div id="photoSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="photoSheetTitle">
+  <div class="sheetCard">
+    <h3 id="photoSheetTitle">Produktfoto</h3>
+    <p id="photoSheetName" class="small"></p>
+    <button type="button" id="photoSheetView" class="secondary hidden">Foto ansehen</button>
+    <button type="button" id="photoSheetCam" class="primary">📷 Foto aufnehmen</button>
+    <button type="button" id="photoSheetLib" class="secondary">🖼 Foto aus Mediathek</button>
+    <button type="button" id="photoSheetDelete" class="danger hidden">Foto löschen</button>
+    <button type="button" id="photoSheetCancel" class="secondary">Abbrechen</button>
+  </div>
+</div>
+
+<dialog id="photoViewDlg">
+  <h3 id="photoViewTitle">Produktfoto</h3>
+  <img id="photoViewImg" alt="Produktfoto">
+  <div class="dlgActions photoViewActs">
+    <button type="button" id="photoViewReplace" class="secondary">Ersetzen</button>
+    <button type="button" id="photoViewDelete" class="danger">Foto löschen</button>
+    <button type="button" id="photoViewClose" class="primary">Schließen</button>
+  </div>
+</dialog>
+
+<input id="photoCam" type="file" accept="image/*" capture="environment" hidden>
+<input id="photoLib" type="file" accept="image/*" hidden>
+
 <div id="toast" class="hidden"></div>
 
 <script src="vendor/tesseract/tesseract.min.js"></script>
 <script src="js/parse.js"></script>
 <script src="js/hu-de.js"></script>
 <script src="js/crop.js"></script>
+<script src="js/photos.js"></script>
 <script src="js/fuel.js"></script>
 <script src="js/setup.js"></script>
 <script src="vendor/leaflet/leaflet.js"></script>

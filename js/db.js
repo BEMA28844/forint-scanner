@@ -1,10 +1,10 @@
-/* IndexedDB: Preis-Scans und komplette Kassenbons. Bestehende Scans bleiben erhalten. */
+/* IndexedDB: Preis-Scans, Produktfotos und komplette Kassenbons. Bestehende Scans bleiben erhalten. */
 const DB = (() => {
   let dbp;
   function open() {
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('forint-scanner', 2);
+      const r = indexedDB.open('forint-scanner', 3);
       r.onupgradeneeded = (e) => {
         const db = r.result;
         const tx = e.target.transaction;
@@ -20,6 +20,9 @@ const DB = (() => {
           const rec = db.createObjectStore('receipts', { keyPath: 'id', autoIncrement: true });
           rec.createIndex('ts', 'ts');
         }
+        if (!db.objectStoreNames.contains('photos')) {
+          db.createObjectStore('photos', { keyPath: 'scanId' });
+        }
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
@@ -34,10 +37,29 @@ const DB = (() => {
       t.onerror = () => rej(t.error);
     }));
   }
+  function photoTx(mode, fn) {
+    return open().then(db => new Promise((res, rej) => {
+      if (!db.objectStoreNames.contains('photos')) { res(mode === 'readonly' ? null : undefined); return; }
+      const t = db.transaction('photos', mode);
+      const out = fn(t.objectStore('photos'));
+      t.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+      t.onerror = () => rej(t.error);
+    }));
+  }
+  function storesFor(db, names) {
+    return names.filter(n => db.objectStoreNames.contains(n));
+  }
   return {
     add: (rec) => tx('readwrite', s => s.add(rec)),
     addMany: (recs) => tx('readwrite', s => { recs.forEach(r => s.add(r)); }),
-    del: (id) => tx('readwrite', s => s.delete(id)),
+    del: (id) => open().then(db => new Promise((res, rej) => {
+      const names = storesFor(db, ['scans', 'photos']);
+      const t = db.transaction(names, 'readwrite');
+      t.objectStore('scans').delete(Number(id));
+      if (db.objectStoreNames.contains('photos')) t.objectStore('photos').delete(Number(id));
+      t.oncomplete = () => res();
+      t.onerror = () => rej(t.error);
+    })),
     updatePrice: (id, huf, eurPerHuf, deEur) => open().then(db => new Promise((res, rej) => {
       const names = ['scans'].concat(db.objectStoreNames.contains('receipts') ? ['receipts'] : []);
       const t = db.transaction(names, 'readwrite');
@@ -70,13 +92,26 @@ const DB = (() => {
       t.onerror = () => rej(t.error);
     })),
     clear: () => open().then(db => new Promise((res, rej) => {
-      const names = ['scans'].concat(db.objectStoreNames.contains('receipts') ? ['receipts'] : []);
+      const names = storesFor(db, ['scans', 'receipts', 'photos']);
       const t = db.transaction(names, 'readwrite');
       names.forEach(n => t.objectStore(n).clear());
       t.oncomplete = () => res();
       t.onerror = () => rej(t.error);
     })),
     all: () => tx('readonly', s => s.getAll()).then(a => (a || []).sort((x, y) => y.ts - x.ts)),
+    putPhoto: (scanId, photo) => photoTx('readwrite', s => s.put({
+      scanId: Number(scanId),
+      blob: photo.blob,
+      thumb: photo.thumb,
+      mime: photo.mime || 'image/jpeg',
+      w: photo.w || 0,
+      h: photo.h || 0,
+      bytes: photo.bytes || (photo.blob && photo.blob.size) || 0,
+      ts: photo.ts || Date.now(),
+    })),
+    getPhoto: (scanId) => photoTx('readonly', s => s.get(Number(scanId))).then(rec => (rec && rec.scanId ? rec : null)),
+    deletePhoto: (scanId) => photoTx('readwrite', s => s.delete(Number(scanId))),
+    photoScanIds: () => photoTx('readonly', s => s.getAllKeys()).then(keys => (keys || []).map(Number)),
     receipts: () => open().then(db => new Promise((res, rej) => {
       if (!db.objectStoreNames.contains('receipts')) { res([]); return; }
       const t = db.transaction('receipts', 'readonly');
@@ -103,11 +138,15 @@ const DB = (() => {
       t.onerror = () => rej(t.error);
     })),
     deleteReceipt: (id) => open().then(db => new Promise((res, rej) => {
-      const t = db.transaction(['receipts', 'scans'], 'readwrite');
+      const names = storesFor(db, ['receipts', 'scans', 'photos']);
+      const t = db.transaction(names, 'readwrite');
       t.objectStore('receipts').delete(Number(id));
       const idx = t.objectStore('scans').index('receiptId');
       const req = idx.getAll(Number(id));
-      req.onsuccess = () => (req.result || []).forEach(s => t.objectStore('scans').delete(s.id));
+      req.onsuccess = () => (req.result || []).forEach(s => {
+        t.objectStore('scans').delete(s.id);
+        if (db.objectStoreNames.contains('photos')) t.objectStore('photos').delete(s.id);
+      });
       t.oncomplete = () => res();
       t.onerror = () => rej(t.error);
     })),
