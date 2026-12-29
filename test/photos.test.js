@@ -64,7 +64,7 @@ t('app stores photos in IndexedDB and offers camera plus library', () => {
 });
 
 t('service worker caches photos.js and bumps the version', () => {
-  assert.ok(sw.includes("const VERSION = 'forint-v1.6.1'"));
+  assert.ok(sw.includes("const VERSION = 'forint-v1.6.2'"));
   assert.ok(sw.includes('js/photos.js'));
 });
 
