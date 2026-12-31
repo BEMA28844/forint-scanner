@@ -384,7 +384,12 @@
   const video = $('#video');
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  let stream = null, loopRunning = false, recent = [], shown = null, shownAt = 0, frameNo = 0;
+  const ocrCanvas = document.createElement('canvas');
+  const ocrCtx = ocrCanvas.getContext('2d', { willReadFrequently: true });
+  const shelfCanvas = document.createElement('canvas');
+  const shelfCtx = shelfCanvas.getContext('2d', { willReadFrequently: true });
+  const priceVoter = window.ForintOcr ? window.ForintOcr.createVoter({ windowSize: 4, need: 2 }) : null;
+  let stream = null, loopRunning = false, shown = null, shownAt = 0, frameNo = 0, ocrAttempt = 0;
 
   async function startCamera() {
     $('#camErr').textContent = '';
@@ -393,6 +398,8 @@
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
       video.srcObject = stream; await video.play();
       $('#camStart').classList.add('hidden');
+      if (priceVoter) priceVoter.reset();
+      ocrAttempt = 0;
       renderTrPanel();
       LS.set('camOk', true);
       detectMarket();
@@ -431,15 +438,71 @@
     const k = target / mapped.sw;
     canvas.width = Math.max(1, Math.round(mapped.sw * k));
     canvas.height = Math.max(1, Math.round(mapped.sh * k));
-    ctx.filter = 'grayscale(1) contrast(1.6)';
-    ctx.drawImage(video, mapped.sx, mapped.sy, mapped.sw, mapped.sh, 0, 0, canvas.width, canvas.height);
     ctx.filter = 'none';
+    ctx.drawImage(video, mapped.sx, mapped.sy, mapped.sw, mapped.sh, 0, 0, canvas.width, canvas.height);
     return canvas;
   }
 
-  function linesFromResult(data) {
-    const W = canvas.width;
+  function paintImage(targetCanvas, targetCtx, img) {
+    if (!img) return null;
+    targetCanvas.width = img.width;
+    targetCanvas.height = img.height;
+    const id = targetCtx.createImageData(img.width, img.height);
+    id.data.set(img.data);
+    targetCtx.putImageData(id, 0, 0);
+    return targetCanvas;
+  }
+
+  function shelfFromCrop(src) {
+    shelfCanvas.width = src.width;
+    shelfCanvas.height = src.height;
+    shelfCtx.filter = 'grayscale(1) contrast(1.25)';
+    shelfCtx.drawImage(src, 0, 0);
+    shelfCtx.filter = 'none';
+    return shelfCanvas;
+  }
+
+  function linesFromResult(data, width) {
+    const W = width || canvas.width;
     return (data.lines || []).map(l => ({ text: l.text, height: (l.bbox.y1 - l.bbox.y0), edge: l.bbox.x0 < 6 || l.bbox.x1 > W - 6 }));
+  }
+
+  function priceFromOcr(data, width) {
+    const lines = linesFromResult(data, width);
+    return P.bestPrice(lines.length ? lines : data.text);
+  }
+
+  async function recognizePrice(src) {
+    const O = window.ForintOcr;
+    const w = await getPriceWorker();
+    if (!O) {
+      const { data } = await w.recognize(src);
+      window.__lastOcr = { text: data.text, lines: linesFromResult(data, src.width) };
+      return priceFromOcr(data, src.width);
+    }
+    const img = ctx.getImageData(0, 0, src.width, src.height);
+    const plan = O.variantPlan(img);
+    const firstName = plan[0];
+    const firstImg = O.renderVariant(img, firstName);
+    const firstCanvas = paintImage(ocrCanvas, ocrCtx, firstImg) || src;
+    const first = await w.recognize(firstCanvas);
+    window.__lastOcr = { text: first.data.text, lines: linesFromResult(first.data, firstCanvas.width), variant: firstName };
+    const found = [{ price: priceFromOcr(first.data, firstCanvas.width), variant: firstName }];
+    // Zweite Variante, wenn der erste Preis fehlt oder kein Ft trägt – bleibt auf dem iPhone schnell.
+    if (!found[0].price || !found[0].price.explicit) {
+      const secondName = O.nextVariantName(plan, ocrAttempt + 1);
+      if (secondName !== firstName) {
+        const secondImg = O.renderVariant(img, secondName);
+        const secondCanvas = paintImage(ocrCanvas, ocrCtx, secondImg);
+        if (secondCanvas) {
+          const second = await w.recognize(secondCanvas);
+          found.push({ price: priceFromOcr(second.data, secondCanvas.width), variant: secondName });
+          if (found[1].price) window.__lastOcr = { text: second.data.text, lines: linesFromResult(second.data, secondCanvas.width), variant: secondName };
+        }
+      }
+    }
+    ocrAttempt++;
+    return O.pickBestPrice(found);
   }
 
   async function loop() {
@@ -450,21 +513,16 @@
         try {
           const c = grabCrop();
           if (c) {
-            const w = await getPriceWorker();
-            const { data } = await w.recognize(c);
-            window.__lastOcr = { text: data.text, lines: linesFromResult(data) };
-            const p = P.bestPrice(linesFromResult(data).length ? linesFromResult(data) : data.text);
-            recent.push(p ? p.value : null); if (recent.length > 3) recent.shift();
-            const counts = {}; recent.forEach(v => { if (v) counts[v] = (counts[v] || 0) + 1; });
-            const stable = Object.entries(counts).find(([v, n]) => n >= 2 || (p && p.explicit && Number(v) === p.value));
-            if (stable) { shown = Number(stable[0]); shownAt = Date.now(); }
+            const p = await recognizePrice(c);
+            const accepted = priceVoter ? priceVoter.push(p ? p.value : null) : (p ? p.value : null);
+            if (accepted) { shown = accepted; shownAt = Date.now(); }
             frameNo++;
             // Text-OCR getrennt und gedrosselt: der Preis-Worker (nur Ziffern) bleibt unverändert.
             const dueMatch = LS.get('ocrText', false) && frameNo % 3 === 0;
             const dueTr = liveTranslateOn() && frameNo >= 2 && Date.now() >= trNextAt;
             if (dueMatch || dueTr) {
               if (liveTranslateOn()) trNextAt = Date.now() + TR_GAP;
-              await readShelf(c);
+              await readShelf(shelfFromCrop(c));
             }
           }
         } catch (e) { console.warn('OCR', e); }

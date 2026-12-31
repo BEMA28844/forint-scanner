@@ -88,5 +88,10 @@ t('receipt OCR tax code noise', () => {
   assert.deepStrictEqual(r.items.map(i => [i.name, i.huf]), [['TEJ 2,85 1L', 349], ['KENYER FEHER', 599]]);
 });
 t('edge-cut number penalised', () => assert.strictEqual(bp([{text:'1 299 Ft', height: 90},{text:'299', height: 99, edge: true}]), 1299));
+t('ocr glare O as zero', () => assert.strictEqual(bp('2O37 Ft'), 2037));
+t('ocr glare l as one', () => assert.strictEqual(bp('l299 Ft'), 1299));
+t('ocr glare question mark', () => assert.strictEqual(bp('?899 Ft'), 899));
+t('ocr glare S as five', () => assert.strictEqual(bp('S49 Ft'), 549));
+t('repair keeps Ft', () => assert.strictEqual(P.repairShelfOcr('899 Ft'), '899 Ft'));
 console.log(`${n - fail}/${n} Tests bestanden`);
 process.exit(fail ? 1 : 0);

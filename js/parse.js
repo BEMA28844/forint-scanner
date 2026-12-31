@@ -16,6 +16,18 @@
       .replace(/(\d)\s*[Ff][tTl1]\b/g, '$1 Ft');
   }
 
+  // Typische OCR-Fehler auf spiegelnden Preisschildern, nur neben Ziffern.
+  function repairShelfOcr(s) {
+    let t = normalizeOcr(s).replace(/[?¿]/g, '');
+    for (let i = 0; i < 3; i++) {
+      t = t.replace(/(\d)[Oo]/g, '$10').replace(/[Oo](\d)/g, '0$1');
+      t = t.replace(/(\d)[Il|]/g, '$11').replace(/[Il|](\d)/g, '1$1');
+      t = t.replace(/(\d)[Ss]/g, '$15').replace(/[Ss](\d)/g, '5$1');
+      t = t.replace(/(\d)[Bb](?=\d)/g, '$18').replace(/(\d)[Zz](?=\d)/g, '$12');
+    }
+    return t;
+  }
+
   // Wandelt einen Zahl-Token (z. B. "1 299", "1.299", "12,990", "1299,-", "499,00") in eine Ganzzahl HUF um
   function tokenToHuf(tok) {
     let t = String(tok).trim().replace(/[,.]-+$/, '').replace(/-+$/, '');
@@ -36,7 +48,7 @@
   );
 
   function findPrices(line) {
-    const s = normalizeOcr(line);
+    const s = repairShelfOcr(line);
     const out = [];
     RE_PRICE.lastIndex = 0;
     let m;
@@ -207,5 +219,5 @@
     return { items: items.filter(i => i.huf > 0), discounts: items.filter(i => i.huf < 0), total, market: detectMarket(text) };
   }
 
-  return { findPrices, bestPrice, tokenToHuf, parseManualHuf, parseManualEur, deCompare, formatSignedEur, formatSignedPct, formatHuf, formatEur, normName, parseReceipt, detectMarket, normalizeOcr };
+  return { findPrices, bestPrice, tokenToHuf, parseManualHuf, parseManualEur, deCompare, formatSignedEur, formatSignedPct, formatHuf, formatEur, normName, parseReceipt, detectMarket, normalizeOcr, repairShelfOcr };
 });

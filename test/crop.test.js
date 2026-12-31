@@ -52,6 +52,14 @@ t('moving the frame down moves the crop', () => {
   assert.ok(low.sy > high.sy + 20);
 });
 
+t('a taller scan frame yields a taller OCR crop', () => {
+  const short = C.mapCoverCrop(video.w, video.h, view.w, view.h, { ...frame, h: view.h * 0.12, y: view.h * 0.80 });
+  const tall = C.mapCoverCrop(video.w, video.h, view.w, view.h, { x: view.w * 0.035, y: view.h * 0.58, w: view.w * 0.93, h: view.h * 0.36 });
+  assert.ok(tall.sh > short.sh * 2, 'tall ' + tall.sh + ' short ' + short.sh);
+  const back = C.videoToScreen(video.w, video.h, view.w, view.h, tall.sx, tall.sy);
+  assert.ok(Math.abs(back.y - view.h * 0.58) < 0.8, 'y ' + back.y);
+});
+
 t('a frame that sticks out of the view is clamped to the video', () => {
   const crop = C.mapCoverCrop(100, 100, 100, 100, { x: -10, y: -8, w: 40, h: 30 });
   assert.strictEqual(crop.sx, 0);
