@@ -93,5 +93,24 @@ t('ocr glare l as one', () => assert.strictEqual(bp('l299 Ft'), 1299));
 t('ocr glare question mark', () => assert.strictEqual(bp('?899 Ft'), 899));
 t('ocr glare S as five', () => assert.strictEqual(bp('S49 Ft'), 549));
 t('repair keeps Ft', () => assert.strictEqual(P.repairShelfOcr('899 Ft'), '899 Ft'));
+t('space thousands receipt', () => assert.strictEqual(bp('16 859 Ft'), 16859));
+t('dot thousands receipt', () => assert.strictEqual(bp('16.859 Ft'), 16859));
+t('comma thousands receipt', () => assert.strictEqual(bp('16,859 Ft'), 16859));
+t('plain 16859 Ft', () => assert.strictEqual(bp('16859 Ft'), 16859));
+t('space 2 375 Ft', () => assert.strictEqual(bp('2 375 Ft'), 2375));
+t('dot dash 2.375,-', () => assert.strictEqual(bp('2.375,-'), 2375));
+t('decimal 799,00 Ft', () => assert.strictEqual(bp('799,00 Ft'), 799));
+t('cut off line ignored when a full price is present', () => {
+  assert.strictEqual(bp([
+    { text: '16 859 Ft', height: 80 },
+    { text: '16 859 Ft', height: 28, cut: true },
+  ]), 16859);
+});
+t('largest full line wins over a smaller neighbour', () => {
+  assert.strictEqual(bp([
+    { text: '349 Ft', height: 18 },
+    { text: '16 859 Ft', height: 70 },
+  ]), 16859);
+});
 console.log(`${n - fail}/${n} Tests bestanden`);
 process.exit(fail ? 1 : 0);

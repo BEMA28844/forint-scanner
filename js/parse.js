@@ -48,7 +48,8 @@
   );
 
   function findPrices(line) {
-    const s = repairShelfOcr(line);
+    // 16,859 Ft ist Tausenderkomma; 799,00 Ft bleibt Dezimal.
+    const s = repairShelfOcr(line).replace(/(\d{1,3}),(\d{3})(?!\d)/g, '$1 $2');
     const out = [];
     RE_PRICE.lastIndex = 0;
     let m;
@@ -84,8 +85,10 @@
       ? input.split(/\n/).map(t => ({ text: t, height: 1 }))
       : input;
     let best = null;
-    const maxH = Math.max(1, ...lines.map(l => l.height || 1));
-    for (const l of lines) {
+    const usable = lines.filter(l => !l.cut);
+    const pool = usable.length ? usable : lines;
+    const maxH = Math.max(1, ...pool.map(l => l.height || 1));
+    for (const l of pool) {
       for (const p of findPrices(l.text)) {
         const sc = p.score + 4 * ((l.height || 1) / maxH) - (l.edge ? 5 : 0);
         if (p.score < 0) continue;

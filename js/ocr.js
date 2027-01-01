@@ -175,26 +175,44 @@
     return src;
   }
 
-  // Reihenfolge: günstige Standardvariante zuerst, Spiegelung danach.
+  // Milde Graustufe für den Normalfall. Kein hartes Stretching, das Schatten zudrückt.
+  function plainGray(img) {
+    const src = grayImage(img, 'luma');
+    if (!src) return null;
+    const d = src.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const y = clamp(Math.round((d[i] - 128) * 1.2 + 128));
+      d[i] = d[i + 1] = d[i + 2] = y;
+    }
+    return src;
+  }
+
+  // Zuerst die schnelle Normalvariante. Schwelle und Entspiegelung nur als Fallback.
   function variantPlan(img) {
     const glare = glareScore(img);
-    if (glare >= 0.035) return ['glare', 'threshold', 'invert', 'min', 'contrast'];
-    return ['contrast', 'glare', 'threshold', 'min', 'invert'];
+    if (glare >= 0.035) return ['plain', 'glare', 'threshold', 'invert'];
+    return ['plain', 'threshold', 'glare', 'invert'];
   }
 
   function renderVariant(img, name) {
     if (!img) return null;
+    if (name === 'plain') return plainGray(img);
     if (name === 'glare') return stretchContrast(suppressGlare(img));
     if (name === 'threshold') return adaptiveThreshold(suppressGlare(img));
     if (name === 'invert') return invertGray(stretchContrast(suppressGlare(img)));
     if (name === 'min') return stretchContrast(grayImage(suppressGlare(img), 'min'));
     if (name === 'max') return stretchContrast(grayImage(img, 'max'));
-    return highContrast(img);
+    if (name === 'contrast') return highContrast(img);
+    return plainGray(img);
   }
 
   function nextVariantName(plan, attempt) {
-    if (!plan || !plan.length) return 'contrast';
+    if (!plan || !plan.length) return 'plain';
     return plan[Math.abs(attempt | 0) % plan.length];
+  }
+
+  function confidentPrice(p) {
+    return !!(p && p.value > 0 && p.explicit && !p.unit);
   }
 
   function candidateScore(p) {
@@ -229,9 +247,13 @@
     const need = (opts && opts.need) || 2;
     let votes = [];
     return {
-      push(value) {
+      push(reading) {
+        const value = reading && typeof reading === 'object' ? reading.value : reading;
+        const explicit = !!(reading && typeof reading === 'object' && reading.explicit && !reading.unit);
         votes.push(value > 0 ? value : null);
         if (votes.length > windowSize) votes.shift();
+        // Ein klarer Treffer mit Ft oder ,- darf sofort gelten.
+        if (explicit && value > 0) return value;
         const counts = {};
         votes.forEach(v => { if (v) counts[v] = (counts[v] || 0) + 1; });
         let best = null, n = 0;
@@ -248,7 +270,7 @@
 
   return {
     makeImage, cloneImage, glareScore, grayImage, suppressGlare, stretchContrast,
-    adaptiveThreshold, invertGray, highContrast, variantPlan, renderVariant,
-    nextVariantName, pickBestPrice, createVoter, candidateScore,
+    adaptiveThreshold, invertGray, highContrast, plainGray, variantPlan, renderVariant,
+    nextVariantName, pickBestPrice, createVoter, candidateScore, confidentPrice,
   };
 });

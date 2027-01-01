@@ -32,7 +32,7 @@ t('equal cents and missing DE price stay without ticker highlight', () => {
 });
 
 t('service worker cache version is bumped for the ticker colors', () => {
-  assert.ok(sw.includes("const VERSION = 'forint-v1.6.3'"));
+  assert.ok(sw.includes("const VERSION = 'forint-v1.6.4'"));
 });
 
 console.log(`${n - fail}/${n} Tests bestanden`);
