@@ -48,7 +48,8 @@
   );
 
   function findPrices(line) {
-    const s = repairShelfOcr(line);
+    // 16,859 Ft ist Tausenderkomma; 799,00 Ft bleibt Dezimal.
+    const s = repairShelfOcr(line).replace(/(\d{1,3}),(\d{3})(?!\d)/g, '$1 $2');
     const out = [];
     RE_PRICE.lastIndex = 0;
     let m;
@@ -84,8 +85,10 @@
       ? input.split(/\n/).map(t => ({ text: t, height: 1 }))
       : input;
     let best = null;
-    const maxH = Math.max(1, ...lines.map(l => l.height || 1));
-    for (const l of lines) {
+    const usable = lines.filter(l => !l.cut);
+    const pool = usable.length ? usable : lines;
+    const maxH = Math.max(1, ...pool.map(l => l.height || 1));
+    for (const l of pool) {
       for (const p of findPrices(l.text)) {
         const sc = p.score + 4 * ((l.height || 1) / maxH) - (l.edge ? 5 : 0);
         if (p.score < 0) continue;
@@ -187,6 +190,77 @@
     return '';
   }
 
+  function isReceiptTotalLine(line) {
+    const n = normName(line);
+    return TOTAL.test(n) || /(^| )(sszesen|szesen)( |$)/.test(n);
+  }
+
+  function cleanReceiptName(name) {
+    let n = String(name || '').replace(/\s+/g, ' ').trim();
+    n = n.replace(/^[^A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű0-9]+/, '');
+    for (let k = 0; k < 2; k++) {
+      n = n.replace(/^(?:[A-Z0-9]{3}|COO|BOD|COD|EOD)[.\s]+/i, (tok) => /\d/.test(tok) || /^(COO|BOD|COD|EOD)/i.test(tok) ? '' : tok).trim();
+      n = n.replace(/^(?:[A-EBC][0O]{2}|[A-E]00|000|COO|BOD|COD|EOD|CO0|C0O)[.\s]+/i, '').trim();
+      n = n.replace(/[\s\-–.:*]+$/, '').replace(/\s+[A-E5][0oOQD]{1,3}$/i, '').trim();
+    }
+    return n;
+  }
+
+  // Letzter Betrag der Zeile. Punkt bleibt Dezimaltrenner (1.75), Leerzeichen ist Tausender.
+  // B00 349 darf nicht als 00349 gelesen werden.
+  function trailingReceiptHuf(line) {
+    let s = normalizeOcr(line).replace(/\s*Ft\s*$/i, '').replace(/[^0-9]+$/g, '').trim();
+    s = s.replace(/\s+[A-E][0O]{0,2}$/i, '').trim();
+    const thou = s.match(/(?:^|\s)(-?\d{1,3}(?: \d{3})+)$/);
+    if (thou) {
+      const raw = thou[1];
+      const neg = raw.startsWith('-');
+      const value = tokenToHuf(raw.replace('-', ''));
+      if (value > 0 && value <= 500000) {
+        const index = thou.index + (thou[0].length - raw.length);
+        return { value: neg ? -value : value, raw, index };
+      }
+    }
+    const last = s.match(/(?:^|\s)(-?\d{1,6})$/);
+    if (!last) return null;
+    const raw = last[1];
+    const neg = raw.startsWith('-');
+    const value = tokenToHuf(raw.replace('-', ''));
+    if (!(value > 0)) return null;
+    const index = last.index + (last[0].length - raw.length);
+    return { value: neg ? -value : value, raw, index };
+  }
+
+  function parsePriceColumn(text) {
+    return String(text || '').split(/\n/).map(l => trailingReceiptHuf(l)).filter(Boolean).map(x => Math.abs(x.value));
+  }
+
+  function applyReceiptPrices(parsed, prices) {
+    if (!parsed) return parsed;
+    const items = (parsed.items || []).map(it => ({ ...it }));
+    let total = parsed.total;
+    const hunSum = items.reduce((a, b) => a + b.huf, 0);
+    const list = Array.isArray(prices) ? prices.filter(n => n > 0) : [];
+    if (list.length === items.length + 1) {
+      const priceTotal = list[list.length - 1];
+      const priceSum = list.slice(0, -1).reduce((a, b) => a + b, 0);
+      if (priceSum === priceTotal) {
+        items.forEach((it, i) => { it.huf = list[i]; });
+        total = priceTotal;
+      } else if (hunSum === priceTotal) {
+        total = priceTotal;
+      } else if (!(total > 0) || total !== hunSum) {
+        total = priceTotal;
+      }
+    } else if (list.length === items.length && hunSum !== total) {
+      const priceSum = list.reduce((a, b) => a + b, 0);
+      if (!(total > 0) || priceSum === total) items.forEach((it, i) => { it.huf = list[i]; });
+    }
+    const sum = items.reduce((a, b) => a + b.huf, 0);
+    if ((!(total > 0) || total !== sum) && list.length && list[list.length - 1] === sum) total = sum;
+    return { ...parsed, items, total, sum, sumOk: total > 0 && sum === total };
+  }
+
   function parseReceipt(text) {
     const lines = normalizeOcr(text).split(/\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
     const items = [];
@@ -197,27 +271,25 @@
       // Mengenzeile z. B. "2 db x 199" oder "2 x 199 Ft"
       const q = line.match(/^(\d+(?:[.,]\d+)?)\s*(?:db|kg|x|\*)\s*(?:x\s*)?(\d[\d .]*)\s*(?:Ft)?\s*\/?\s*(?:db|kg)?$/i);
       if (q) { pendingQty = parseFloat(q[1].replace(',', '.')); continue; }
-      if (TOTAL.test(n)) {
-        const p = line.match(/(\d{1,3}(?:[ .]\d{3})+|\d+)(?:[,.]\d{1,2}|,-)?\s*(?:Ft)?\s*$/);
-        if (p && total == null) total = tokenToHuf(p[0].replace(/\s*Ft\s*$/, ''));
+      const amount = trailingReceiptHuf(line);
+      if (isReceiptTotalLine(line)) {
+        if (amount && total == null) total = Math.abs(amount.value);
         continue;
       }
       if (SKIP.test(n)) continue;
-      // Zeile: Text ... Preis [Steuerkennzeichen]
-      const m = line.match(/^(.*?[A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű].*?)\s+(-?\d{1,3}(?:[ .]\d{3})+|-?\d{1,6})(?:[,.](?:\d{1,2}|-))?\s*(?:Ft)?\s*(?:[A-E]\d{0,2}|[A-E]00|\*)?$/);
-      if (!m) continue;
-      let name = m[1].replace(/\s{2,}/g, ' ').trim();
-      // Steuerkennzeichen (A00, B00, C00 … auch als OCR-Fehler „BoO0“) und Satzzeichen am Namensende entfernen
-      for (let k = 0; k < 2; k++) name = name.replace(/[\s\-–.:*]+$/, '').replace(/\s+[A-E5][0oOQD]{1,3}$/i, '').trim();
-      const neg = m[2].startsWith('-');
-      const value = tokenToHuf(m[2].replace('-', ''));
-      if (!value || value > 500000 || name.length < 2) continue;
+      if (!amount || !/[A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű]/.test(line)) continue;
+      let name = cleanReceiptName(line.slice(0, amount.index));
+      if (!name || name.length < 2) continue;
       if (/^\d+$/.test(name.replace(/\s/g, ''))) continue;
-      items.push({ name, huf: neg ? -value : value, qty: pendingQty || 1 });
+      if (Math.abs(amount.value) > 500000) continue;
+      if (Math.abs(amount.value) < 10 && !/(dij|betet|pfand|gongyol)/.test(n)) continue;
+      items.push({ name, huf: amount.value, qty: pendingQty || 1 });
       pendingQty = null;
     }
-    return { items: items.filter(i => i.huf > 0), discounts: items.filter(i => i.huf < 0), total, market: detectMarket(text) };
+    const kept = items.filter(i => i.huf > 0);
+    const sum = kept.reduce((a, b) => a + b.huf, 0);
+    return { items: kept, discounts: items.filter(i => i.huf < 0), total, market: detectMarket(text), sum, sumOk: total > 0 && sum === total };
   }
 
-  return { findPrices, bestPrice, tokenToHuf, parseManualHuf, parseManualEur, deCompare, formatSignedEur, formatSignedPct, formatHuf, formatEur, normName, parseReceipt, detectMarket, normalizeOcr, repairShelfOcr };
+  return { findPrices, bestPrice, tokenToHuf, parseManualHuf, parseManualEur, deCompare, formatSignedEur, formatSignedPct, formatHuf, formatEur, normName, parseReceipt, parsePriceColumn, applyReceiptPrices, trailingReceiptHuf, detectMarket, normalizeOcr, repairShelfOcr };
 });

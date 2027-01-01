@@ -88,14 +88,17 @@ t('min channel keeps the darker ink under a coloured reflection', () => {
   assert.ok(Math.abs(min.data[0] - 30) < 1);
 });
 
-t('variant plan starts with glare handling when the crop is shiny', () => {
+t('variant plan starts with the plain pass, glare only as fallback', () => {
   const shiny = fill(30, 16, [250, 250, 250]);
   const calm = fill(30, 16, [120, 120, 120]);
-  assert.strictEqual(O.variantPlan(shiny)[0], 'glare');
-  assert.strictEqual(O.variantPlan(calm)[0], 'contrast');
+  assert.strictEqual(O.variantPlan(shiny)[0], 'plain');
+  assert.strictEqual(O.variantPlan(calm)[0], 'plain');
+  assert.ok(O.variantPlan(calm).includes('threshold'));
   const rendered = O.renderVariant(shiny, 'threshold');
   assert.strictEqual(rendered.width, 30);
   assert.strictEqual(rendered.height, 16);
+  const plain = O.renderVariant(calm, 'plain');
+  assert.ok(plain.data[0] > 80 && plain.data[0] < 180);
 });
 
 t('best plausible price prefers Ft and agreement across variants', () => {
@@ -106,12 +109,17 @@ t('best plausible price prefers Ft and agreement across variants', () => {
   assert.strictEqual(pick.value, 899);
 });
 
-t('a price is accepted only after two agreeing frames', () => {
+t('a confident Ft read is accepted on the first frame', () => {
   const v = O.createVoter({ windowSize: 4, need: 2 });
-  assert.strictEqual(v.push(237), null);
+  assert.strictEqual(v.push({ value: 16859, explicit: true }), 16859);
+  assert.ok(O.confidentPrice({ value: 16859, explicit: true, unit: false }));
+});
+
+t('a bare number still needs two agreeing frames', () => {
+  const v = O.createVoter({ windowSize: 4, need: 2 });
+  assert.strictEqual(v.push({ value: 237, explicit: false }), null);
   assert.strictEqual(v.push(null), null);
-  assert.strictEqual(v.push(237), 237);
-  assert.strictEqual(v.push(199), 237);
+  assert.strictEqual(v.push({ value: 237, explicit: false }), 237);
   v.reset();
   assert.strictEqual(v.push(199), null);
   assert.strictEqual(v.push(199), 199);

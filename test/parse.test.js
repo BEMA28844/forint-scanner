@@ -83,6 +83,41 @@ t('receipt Ft suffix', () => {
   assert.deepStrictEqual(r.items.map(i => [i.name, i.huf]), [['COCA COLA 1,75L', 649]]);
   assert.strictEqual(r.market, 'Spar');
 });
+t('coop receipt lines with tax codes and spaced thousands', () => {
+  const text = `NYUGTA
+C00 ALGIDA SMILE NEOPOL1800   2 469
+C00 MERCI DESSZ. PIROS 250G   2 399
+B00 ARANYTALC.NERO VAL.400G   1 999
+C00 COOP KAKAOPOR 75G   579
+C00 COCA-COLA PET DRS 1.75L   849
+E00 VISSZAVALTASI DIJ PET   50
+C00 COOP TORTADARA KAK.80G   559
+ÖSSZESEN:   8 904 Ft`;
+  const r = P.parseReceipt(text);
+  assert.deepStrictEqual(r.items.map(i => i.huf), [2469, 2399, 1999, 579, 849, 50, 559]);
+  assert.strictEqual(r.items.length, 7);
+  assert.strictEqual(r.total, 8904);
+  assert.strictEqual(r.sum, 8904);
+  assert.strictEqual(r.sumOk, true);
+  assert.ok(!/^C00/.test(r.items[0].name));
+});
+t('receipt OCR noise keeps the seven coop amounts when the price column agrees with the sum', () => {
+  const hun = `000 ALGIDA SMILE WEGPOL1800 2 469 !
+CD0 MERCI DESSZ, PIROS 2506 2 399
+BOD ARANYTÁLC,NÉRŐ VAL. 4006 1 999
+C00 CO0P KAKAÓPOR 756 579
+C0Ű COCA-COLA PET DRS 1.75. 849
+EOD VISSZAVÁLTÁSI DÍJ PET 50
+C00 CO0P TORTADÁRA KAK.806 559
+SSZESEN ! ő 904 Ft`;
+  const parsed = P.parseReceipt(hun);
+  const prices = P.parsePriceColumn('2 469\n2 399\n1 999\n979\n849\n50\n559\n8 904 Ft');
+  const merged = P.applyReceiptPrices(parsed, prices);
+  assert.strictEqual(merged.items.length, 7);
+  assert.deepStrictEqual(merged.items.map(i => i.huf), [2469, 2399, 1999, 579, 849, 50, 559]);
+  assert.strictEqual(merged.total, 8904);
+  assert.strictEqual(merged.sumOk, true);
+});
 t('receipt OCR tax code noise', () => {
   const r = P.parseReceipt('TEJ 2,85 1L BoO0 - 349\nKENYER FEHER Boo - 599');
   assert.deepStrictEqual(r.items.map(i => [i.name, i.huf]), [['TEJ 2,85 1L', 349], ['KENYER FEHER', 599]]);
@@ -93,5 +128,24 @@ t('ocr glare l as one', () => assert.strictEqual(bp('l299 Ft'), 1299));
 t('ocr glare question mark', () => assert.strictEqual(bp('?899 Ft'), 899));
 t('ocr glare S as five', () => assert.strictEqual(bp('S49 Ft'), 549));
 t('repair keeps Ft', () => assert.strictEqual(P.repairShelfOcr('899 Ft'), '899 Ft'));
+t('space thousands receipt', () => assert.strictEqual(bp('16 859 Ft'), 16859));
+t('dot thousands receipt', () => assert.strictEqual(bp('16.859 Ft'), 16859));
+t('comma thousands receipt', () => assert.strictEqual(bp('16,859 Ft'), 16859));
+t('plain 16859 Ft', () => assert.strictEqual(bp('16859 Ft'), 16859));
+t('space 2 375 Ft', () => assert.strictEqual(bp('2 375 Ft'), 2375));
+t('dot dash 2.375,-', () => assert.strictEqual(bp('2.375,-'), 2375));
+t('decimal 799,00 Ft', () => assert.strictEqual(bp('799,00 Ft'), 799));
+t('cut off line ignored when a full price is present', () => {
+  assert.strictEqual(bp([
+    { text: '16 859 Ft', height: 80 },
+    { text: '16 859 Ft', height: 28, cut: true },
+  ]), 16859);
+});
+t('largest full line wins over a smaller neighbour', () => {
+  assert.strictEqual(bp([
+    { text: '349 Ft', height: 18 },
+    { text: '16 859 Ft', height: 70 },
+  ]), 16859);
+});
 console.log(`${n - fail}/${n} Tests bestanden`);
 process.exit(fail ? 1 : 0);

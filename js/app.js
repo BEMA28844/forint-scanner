@@ -366,7 +366,7 @@
   async function getPriceWorker() {
     if (!priceWorker) priceWorker = (async () => {
       const w = await Tesseract.createWorker('eng', 1, TESS);
-      await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%' });
+      await w.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%', user_defined_dpi: '300' });
       return w;
     })();
     return priceWorker;
@@ -434,8 +434,11 @@
       h: Math.max(1, fr.height - bt - bb),
     });
     if (!mapped) return null;
-    const target = Math.min(1000, mapped.sw);
-    const k = target / mapped.sw;
+    // Kleine Ausschnitte hochskalieren, große auf OCR-taugliche Breite begrenzen.
+    let k = 1;
+    if (mapped.sw < 720) k = 720 / mapped.sw;
+    if (mapped.sh * k < 180) k = 180 / mapped.sh;
+    if (mapped.sw * k > 1200) k = 1200 / mapped.sw;
     canvas.width = Math.max(1, Math.round(mapped.sw * k));
     canvas.height = Math.max(1, Math.round(mapped.sh * k));
     ctx.filter = 'none';
@@ -462,13 +465,26 @@
     return shelfCanvas;
   }
 
-  function linesFromResult(data, width) {
+  function linesFromResult(data, width, height) {
     const W = width || canvas.width;
-    return (data.lines || []).map(l => ({ text: l.text, height: (l.bbox.y1 - l.bbox.y0), edge: l.bbox.x0 < 6 || l.bbox.x1 > W - 6 }));
+    const H = height || canvas.height;
+    const lines = data.lines || [];
+    const maxH = Math.max(1, ...lines.map(l => (l.bbox.y1 - l.bbox.y0) || 1));
+    return lines.map(l => {
+      const h = (l.bbox.y1 - l.bbox.y0) || 1;
+      const cutBottom = l.bbox.y1 > H - 5 && h < maxH * 0.72;
+      const cutTop = l.bbox.y0 < 5 && h < maxH * 0.55;
+      return {
+        text: l.text,
+        height: h,
+        edge: l.bbox.x0 < 6 || l.bbox.x1 > W - 6,
+        cut: cutBottom || cutTop,
+      };
+    });
   }
 
-  function priceFromOcr(data, width) {
-    const lines = linesFromResult(data, width);
+  function priceFromOcr(data, width, height) {
+    const lines = linesFromResult(data, width, height);
     return P.bestPrice(lines.length ? lines : data.text);
   }
 
@@ -477,29 +493,22 @@
     const w = await getPriceWorker();
     if (!O) {
       const { data } = await w.recognize(src);
-      window.__lastOcr = { text: data.text, lines: linesFromResult(data, src.width) };
-      return priceFromOcr(data, src.width);
+      window.__lastOcr = { text: data.text, lines: linesFromResult(data, src.width, src.height) };
+      return priceFromOcr(data, src.width, src.height);
     }
     const img = ctx.getImageData(0, 0, src.width, src.height);
     const plan = O.variantPlan(img);
-    const firstName = plan[0];
-    const firstImg = O.renderVariant(img, firstName);
-    const firstCanvas = paintImage(ocrCanvas, ocrCtx, firstImg) || src;
-    const first = await w.recognize(firstCanvas);
-    window.__lastOcr = { text: first.data.text, lines: linesFromResult(first.data, firstCanvas.width), variant: firstName };
-    const found = [{ price: priceFromOcr(first.data, firstCanvas.width), variant: firstName }];
-    // Zweite Variante, wenn der erste Preis fehlt oder kein Ft trägt – bleibt auf dem iPhone schnell.
-    if (!found[0].price || !found[0].price.explicit) {
-      const secondName = O.nextVariantName(plan, ocrAttempt + 1);
-      if (secondName !== firstName) {
-        const secondImg = O.renderVariant(img, secondName);
-        const secondCanvas = paintImage(ocrCanvas, ocrCtx, secondImg);
-        if (secondCanvas) {
-          const second = await w.recognize(secondCanvas);
-          found.push({ price: priceFromOcr(second.data, secondCanvas.width), variant: secondName });
-          if (found[1].price) window.__lastOcr = { text: second.data.text, lines: linesFromResult(second.data, secondCanvas.width), variant: secondName };
-        }
-      }
+    const found = [];
+    // Normalfall zuerst. Weitere Varianten nur, wenn kein sicherer Preis da ist.
+    for (let i = 0; i < plan.length && i < 3; i++) {
+      const name = plan[i];
+      const variant = O.renderVariant(img, name);
+      const ocrCanvasNow = paintImage(ocrCanvas, ocrCtx, variant) || src;
+      const result = await w.recognize(ocrCanvasNow);
+      const price = priceFromOcr(result.data, ocrCanvasNow.width, ocrCanvasNow.height);
+      found.push({ price, variant: name });
+      window.__lastOcr = { text: result.data.text, lines: linesFromResult(result.data, ocrCanvasNow.width, ocrCanvasNow.height), variant: name };
+      if (O.confidentPrice(price)) break;
     }
     ocrAttempt++;
     return O.pickBestPrice(found);
@@ -514,7 +523,7 @@
           const c = grabCrop();
           if (c) {
             const p = await recognizePrice(c);
-            const accepted = priceVoter ? priceVoter.push(p ? p.value : null) : (p ? p.value : null);
+            const accepted = priceVoter ? priceVoter.push(p) : (p ? p.value : null);
             if (accepted) { shown = accepted; shownAt = Date.now(); }
             frameNo++;
             // Text-OCR getrennt und gedrosselt: der Preis-Worker (nur Ziffern) bleibt unverändert.
@@ -528,7 +537,7 @@
         } catch (e) { console.warn('OCR', e); }
         renderOverlay();
       }
-      const wait = Math.max(150, 900 - (Date.now() - t0));
+      const wait = Math.max(80, 420 - (Date.now() - t0));
       await new Promise(r => setTimeout(r, wait));
     }
     loopRunning = false;
@@ -1533,12 +1542,59 @@
   }
 
   // ---------------- Kassenbon ----------------
-  async function prepReceiptImage(file) {
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
-    const maxW = 1600, k = Math.min(1, maxW / bmp.width);
-    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    const cx = c.getContext('2d'); cx.filter = 'grayscale(1) contrast(1.4)'; cx.drawImage(bmp, 0, 0, c.width, c.height);
+  async function loadReceiptSource(file) {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch (e) {
+      try { return await createImageBitmap(file); }
+      catch (e2) {
+        const url = URL.createObjectURL(file);
+        try {
+          return await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('Belegbild konnte nicht gelesen werden'));
+            img.src = url;
+          });
+        } finally { URL.revokeObjectURL(url); }
+      }
+    }
+  }
+  function drawReceiptCanvas(src) {
+    const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
+    let k = 1;
+    if (sw < 1400) k = 1400 / sw;
+    if (sw * k > 1800) k = 1800 / sw;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(sw * k));
+    c.height = Math.max(1, Math.round(sh * k));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
     return c;
+  }
+  function thresholdReceiptCanvas(srcCanvas) {
+    const O = window.ForintOcr;
+    const cx = srcCanvas.getContext('2d', { willReadFrequently: true });
+    const raw = cx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+    const bin = O ? O.adaptiveThreshold(O.suppressGlare(raw)) : null;
+    if (!bin) return srcCanvas;
+    const out = document.createElement('canvas');
+    out.width = bin.width; out.height = bin.height;
+    const ox = out.getContext('2d');
+    const id = ox.createImageData(bin.width, bin.height);
+    id.data.set(bin.data);
+    ox.putImageData(id, 0, 0);
+    return out;
+  }
+  function cropPriceColumn(srcCanvas) {
+    const x = Math.round(srcCanvas.width * 0.66);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, srcCanvas.width - x);
+    c.height = srcCanvas.height;
+    c.getContext('2d').drawImage(srcCanvas, x, 0, c.width, c.height, 0, 0, c.width, c.height);
+    return c;
+  }
+  async function prepReceiptImage(file) {
+    const src = await loadReceiptSource(file);
+    return drawReceiptCanvas(src);
   }
   async function handleReceipt(file) {
     if (!file) return;
@@ -1548,12 +1604,20 @@
     st.textContent = 'Texterkennung läuft (ungarisch)… das kann 10–30 Sekunden dauern.';
     try {
       const c = await prepReceiptImage(file);
+      const sharp = thresholdReceiptCanvas(c);
       const w = await getTextWorker();
       shelfGen++;
-      await w.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' });
-      const { data } = await w.recognize(c);
+      await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+      const { data } = await w.recognize(sharp);
       await w.setParameters({ tessedit_pageseg_mode: '3' });
-      const r = P.parseReceipt(data.text);
+      let r = P.parseReceipt(data.text);
+      try {
+        const pw = await getPriceWorker();
+        await pw.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789 .,-Ft' });
+        const priceRead = await pw.recognize(cropPriceColumn(sharp));
+        await pw.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%' });
+        r = P.applyReceiptPrices(r, P.parsePriceColumn(priceRead.data.text));
+      } catch (e) { console.warn('Bon-Preise', e); }
       $('#rcRaw').textContent = data.text;
       const fixed = LS.get('fixedMarket', '');
       $('#rcMarket').value = fixed || r.market || state.market || '';
