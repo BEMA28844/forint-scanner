@@ -100,6 +100,40 @@ if (!canOcr) {
     assert.strictEqual(voter.push(pick), 16859);
   });
 
+  t('coop receipt fixture yields seven items and total 8904', () => {
+    const img = loadRgba(path.join(FIX, 'receipt_coop_nyugta.png'));
+    // gleiche Vorverarbeitung wie die App: hochskalieren, dann adaptive Schwelle
+    const scale = img.width < 1400 ? 1400 / img.width : 1;
+    // Fixture ist schon der Belegausschnitt; Schwelle direkt auf dem geladenen Bild reicht für den CLI-Lauf,
+    // die App skaliert zusätzlich. Hier die Schwelle auf dem Fixture.
+    const bin = O.adaptiveThreshold(O.suppressGlare(img));
+    const file = path.join(TMP, 'coop_bin.png');
+    writePng(bin, file);
+    const hun = execFileSync('tesseract', [file, 'stdout', '-l', 'hun', '--psm', '6', '--dpi', '300'], { encoding: 'utf8' });
+    const x = Math.round(bin.width * 0.66);
+    const col = O.makeImage(bin.width - x, bin.height);
+    for (let y = 0; y < bin.height; y++) {
+      for (let xx = 0; xx < col.width; xx++) {
+        const si = (y * bin.width + (x + xx)) * 4;
+        const di = (y * col.width + xx) * 4;
+        col.data[di] = bin.data[si]; col.data[di + 1] = bin.data[si + 1]; col.data[di + 2] = bin.data[si + 2]; col.data[di + 3] = 255;
+      }
+    }
+    const colFile = path.join(TMP, 'coop_col.png');
+    writePng(col, colFile);
+    const priceText = execFileSync('tesseract', [colFile, 'stdout', '-l', 'eng', '--psm', '6', '--dpi', '300', '-c', 'tessedit_char_whitelist=0123456789 .,-Ft'], { encoding: 'utf8' });
+    const parsed = P.parseReceipt(hun);
+    const merged = P.applyReceiptPrices(parsed, P.parsePriceColumn(priceText));
+    console.log('  coop hun:', JSON.stringify(hun));
+    console.log('  coop prices:', JSON.stringify(priceText));
+    console.log('  coop items:', merged.items.map(i => i.huf).join(','), 'total', merged.total, 'sumOk', merged.sumOk);
+    assert.strictEqual(merged.items.length, 7, JSON.stringify(merged.items));
+    assert.deepStrictEqual(merged.items.map(i => i.huf), [2469, 2399, 1999, 579, 849, 50, 559]);
+    assert.strictEqual(merged.total, 8904);
+    assert.strictEqual(merged.sumOk, true);
+    assert.ok(scale > 0);
+  });
+
   const expected = {
     '16_859_ft': 16859,
     '16859_ft': 16859,

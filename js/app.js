@@ -1542,12 +1542,59 @@
   }
 
   // ---------------- Kassenbon ----------------
-  async function prepReceiptImage(file) {
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
-    const maxW = 1600, k = Math.min(1, maxW / bmp.width);
-    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    const cx = c.getContext('2d'); cx.filter = 'grayscale(1) contrast(1.4)'; cx.drawImage(bmp, 0, 0, c.width, c.height);
+  async function loadReceiptSource(file) {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch (e) {
+      try { return await createImageBitmap(file); }
+      catch (e2) {
+        const url = URL.createObjectURL(file);
+        try {
+          return await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('Belegbild konnte nicht gelesen werden'));
+            img.src = url;
+          });
+        } finally { URL.revokeObjectURL(url); }
+      }
+    }
+  }
+  function drawReceiptCanvas(src) {
+    const sw = src.width || src.naturalWidth, sh = src.height || src.naturalHeight;
+    let k = 1;
+    if (sw < 1400) k = 1400 / sw;
+    if (sw * k > 1800) k = 1800 / sw;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(sw * k));
+    c.height = Math.max(1, Math.round(sh * k));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
     return c;
+  }
+  function thresholdReceiptCanvas(srcCanvas) {
+    const O = window.ForintOcr;
+    const cx = srcCanvas.getContext('2d', { willReadFrequently: true });
+    const raw = cx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+    const bin = O ? O.adaptiveThreshold(O.suppressGlare(raw)) : null;
+    if (!bin) return srcCanvas;
+    const out = document.createElement('canvas');
+    out.width = bin.width; out.height = bin.height;
+    const ox = out.getContext('2d');
+    const id = ox.createImageData(bin.width, bin.height);
+    id.data.set(bin.data);
+    ox.putImageData(id, 0, 0);
+    return out;
+  }
+  function cropPriceColumn(srcCanvas) {
+    const x = Math.round(srcCanvas.width * 0.66);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, srcCanvas.width - x);
+    c.height = srcCanvas.height;
+    c.getContext('2d').drawImage(srcCanvas, x, 0, c.width, c.height, 0, 0, c.width, c.height);
+    return c;
+  }
+  async function prepReceiptImage(file) {
+    const src = await loadReceiptSource(file);
+    return drawReceiptCanvas(src);
   }
   async function handleReceipt(file) {
     if (!file) return;
@@ -1557,12 +1604,20 @@
     st.textContent = 'Texterkennung läuft (ungarisch)… das kann 10–30 Sekunden dauern.';
     try {
       const c = await prepReceiptImage(file);
+      const sharp = thresholdReceiptCanvas(c);
       const w = await getTextWorker();
       shelfGen++;
-      await w.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1' });
-      const { data } = await w.recognize(c);
+      await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+      const { data } = await w.recognize(sharp);
       await w.setParameters({ tessedit_pageseg_mode: '3' });
-      const r = P.parseReceipt(data.text);
+      let r = P.parseReceipt(data.text);
+      try {
+        const pw = await getPriceWorker();
+        await pw.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789 .,-Ft' });
+        const priceRead = await pw.recognize(cropPriceColumn(sharp));
+        await pw.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%' });
+        r = P.applyReceiptPrices(r, P.parsePriceColumn(priceRead.data.text));
+      } catch (e) { console.warn('Bon-Preise', e); }
       $('#rcRaw').textContent = data.text;
       const fixed = LS.get('fixedMarket', '');
       $('#rcMarket').value = fixed || r.market || state.market || '';

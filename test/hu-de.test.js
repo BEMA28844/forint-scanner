@@ -244,5 +244,10 @@ t('translation is sent only after the text is stable', () => {
   assert.strictEqual(flicker.observe('b', 300).state, 'unstable');
 });
 
+t('deposit and cocoa powder translate on a receipt line', () => {
+  assert.ok(/Pfand/.test(H.translateLine('VISSZAVÁLTÁSI DÍJ PET').de));
+  assert.ok(/Kakaopulver/.test(H.translateLine('COOP KAKAÓPOR 75G').de));
+});
+
 console.log(`${n - fail}/${n} Tests bestanden`);
 process.exit(fail ? 1 : 0);
