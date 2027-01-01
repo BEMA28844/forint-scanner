@@ -115,13 +115,17 @@ t('online word map cannot inject numbers', () => {
 t('price OCR path is unchanged in the app', () => {
   const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8');
   const sw = fs.readFileSync(path.join(__dirname, '../sw.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   assert.ok(app.includes("tessedit_char_whitelist: '0123456789 .,-FtHUft/kgl%'"));
-  assert.ok(sw.includes("const VERSION = 'forint-v1.6.2'"));
+  assert.ok(sw.includes("const VERSION = 'forint-v1.6.3'"));
   assert.ok(sw.includes("'js/crop.js'"));
+  assert.ok(sw.includes("'js/ocr.js'"));
+  assert.ok(html.includes('js/ocr.js'));
   assert.ok(app.includes('ForintCrop.mapCoverCrop'));
   assert.ok(app.includes("('#scanFrame')"));
   assert.ok(!app.includes('el.height * 0.30'));
-  assert.ok(app.includes('readShelf(c)'));
+  assert.ok(app.includes('readShelf(shelfFromCrop(c))'));
+  assert.ok(app.includes('recognizePrice(c)'));
 });
 
 t('shelf text keeps several lines, drops amounts, stays near 300 characters', () => {
